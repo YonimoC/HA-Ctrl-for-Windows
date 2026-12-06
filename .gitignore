@@ -1,5 +1,11 @@
-node_modules/
+.vs/
+bin/
+obj/
 out/
-dist/
-tmp-shots/
-*.log
+publish/
+*.user
+*.suo
+*.cache
+TestResults/
+.DS_Store
+Thumbs.db

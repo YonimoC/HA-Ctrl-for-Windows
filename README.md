@@ -1,86 +1,63 @@
-# HA Ctrl
+# HA Ctrl 2.0
 
-Windows 托盘版的 Home Assistant 控制器。点一下托盘（或 MyDockFinder 之类的顶部状态栏）里的图标，就会弹出一个 macOS 风格的面板，直接控制家里的灯、空调和开关。
+Windows 托盘版 Home Assistant 控制器（**.NET 10 + WinUI 3 + DirectComposition 原生毛玻璃架构**）。
 
-![预览](docs/preview.png)
+点击系统托盘或 MyDockFinder 顶部状态栏图标，在点击处锚点弹出面板，实时控制家中的灯光、空调、窗帘、风扇、开关、场景与脚本，并实时展示传感器读数。
 
-> macOS 风格为同一套磁贴布局，窗口使用 Windows 11 的系统 Acrylic 毛玻璃，透出并模糊桌面。
+## 2.0 核心重构亮点
 
-## 功能
-
-- 两套界面风格，在设置里一键切换：
-  - **macOS**：同一套磁贴布局，窗口使用 Windows 11 的系统 Acrylic 毛玻璃，透出并模糊桌面，带系统圆角与投影
-  - **Windows**：不透明背景，圆角由样式绘制
-- 默认只显示 Home Assistant「概览」仪表板里出现的实体；概览读不到时按类型自动筛选
-- 托盘图标点击即弹出，以点击位置为锚点展开，失去焦点自动收起；全局快捷键 `Ctrl + Alt + H`
-- 通过 WebSocket 连接 Home Assistant，实体状态实时同步，断线自动重连
-- 自动读取你在 Home Assistant 里配置的房间（Area）并分组显示
-- **灯光**：开关、亮度滑杆、色温滑杆（右上角切换亮度 / 色温）
-- **空调**：当前温度、目标温度 ±、制冷 / 制热 / 自动 / 除湿 / 送风模式切换
-- **开关、风扇、窗帘、场景、脚本**：点击触发
-- **传感器**：只读展示数值与单位
-- **编辑模式**：逐个房间增删实体（Windows 风格下还支持拖拽排序）；不在概览里的实体可以在这里手动加回
-- 托盘右键菜单：重新连接、开机自启、退出
+- **真·实时 GPU 毛玻璃 + 20px 抗锯齿大圆角**：抛弃 Electron 截屏假模糊方案，基于 `Windows.UI.Composition` `HostBackdropBrush` + Win2D `GaussianBlurEffect` + `CompositionMaskBrush` 与空心阴影裁剪，实现 18–20px 大圆角与真实桌面动态模糊，无 Windows 11 系统 8px 圆角残角冲突。
+- **自动跟随系统深浅色 + 双风格即时热切换**：
+  - **macOS 风格**：大圆角真毛玻璃 + 嵌套磨砂房间模块 + 粗胶囊控制条，无缝融入 MyDockFinder（MDF）顶部菜单栏。
+  - **Windows 风格**：干净不透明质感卡片 + 12px 圆角，可在设置页零闪烁实时切换。
+- **按设备类型定制的自然交互**：
+  - **空调**：当前温度大字读数、目标温度 `− / +` 步进、HVAC 模式分段胶囊，支持就地展开风速档位。
+  - **灯光**：左侧圆形灯泡徽章一键开关；支持调光/色温的灯光卡片内嵌控制中心粗胶囊滑杆，右上角一键切换亮度与色温渐变条。
+  - **开关 / 场景 / 脚本 / 自动化**：去掉冗余二级弹窗，紧凑双列磁贴直接点击切换或执行。
+  - **窗帘 / 风扇**：内嵌百分比滑杆与开/停/关直控按钮。
+- **完整保留 MyDockFinder 兼容与系统集成**：
+  - 40ms 光标轨迹采样与停顿点回溯（兼容 MDF 延迟转发点击）
+  - 800ms 右键防误触守卫
+  - 全局快捷键 `Ctrl + Alt + H`
+  - 休眠唤醒与锁屏解锁自动断线重连
+  - Token 使用 Windows DPAPI（`ProtectedData`）加密存储于 `%APPDATA%\HA Ctrl\v2\`
+  - 支持开机自动启动
 
 ## 环境要求
 
-- Windows 10 / 11
-- Node.js 18 以上
-- Home Assistant 2023.11 或更新版本（色温控制依赖 `color_temp_kelvin`）
+- Windows 10 (19041+) / Windows 11（推荐 Windows 11 以获得最佳实时毛玻璃表现）
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)（开发编译）
 
-## 下载
+## 开发与运行
 
-到 [Releases](https://github.com/YonimoC/HA-Ctrl-for-Windows/releases) 下载 `HA-Ctrl-1.0.2-win-x64.zip`，解压后运行 `HA Ctrl.exe`。这是免安装版本，程序会在系统托盘常驻。
+```powershell
+# 运行单元测试
+dotnet test tests\HaCtrl.Tests\HaCtrl.Tests.csproj -c Debug -p:Platform=x64 -p:RuntimeIdentifier=win-x64
 
-> 安装包（NSIS）暂未提供，可自行 `npm run dist` 打包。
+# 编译 Debug 版本
+dotnet build src\HaCtrl\HaCtrl.csproj -c Debug -r win-x64
 
-## 开发运行
-
-```bash
-npm install
-npm run dev
+# 启动应用（加 --show 可在启动时立即弹出面板）
+.\src\HaCtrl\bin\Debug\net10.0-windows10.0.22621.0\win-x64\HaCtrl.exe --show
 ```
 
-首次打开后点右上角齿轮，填写：
+## 独立发布
 
-- **服务器地址**：例如 `http://homeassistant.local:8123`
-- **长期访问令牌**：在 Home Assistant 的「个人资料 → 安全 → 长期访问令牌」页面创建
-
-## 打包
-
-```bash
-npm run dist
+```powershell
+dotnet publish src\HaCtrl\HaCtrl.csproj -c Release -r win-x64 -p:PublishSelfContained=true
 ```
-
-产物是 NSIS 安装包，输出在 `dist/`。
-
-## 本地配置存放位置
-
-配置住在 `%APPDATA%\HA Ctrl\`，**不在仓库里**：
-
-- `server.json`：服务器地址与令牌，令牌使用 Electron `safeStorage`（Windows 上即 DPAPI）加密
-- `dashboard.json`：面板的显示、隐藏与排序
-
-删掉这个目录就等于恢复出厂设置。
 
 ## 目录结构
 
+```text
+src/HaCtrl/
+├── Core/
+│   ├── Models/         实体、区域、HVAC、配置与领域模型
+│   ├── HomeAssistant/  Home Assistant WebSocket 客户端与概览实体提取
+│   ├── Services/       实体可见性筛选、房间分组排序与防抖批处理
+│   └── Storage/        DPAPI 加密配置存储与开机自启管理
+├── Platform/           Win32 托盘、光标回溯、MDF 定位、20px 真毛玻璃与空心阴影
+├── ViewModels/         MVVM 状态层与 250ms 状态更新批处理
+└── UI/                 WinUI 3 主题色板、SDF 线性光照圆形图标徽章（SdfIconRenderer / CircleIconBadge）、语义配色 CapsuleSlider 与各设备专属控件
+tests/HaCtrl.Tests/     核心逻辑、光标回溯、DPAPI 存储与 SDF 图标单元测试（SdfIconRendererTests）
 ```
-src/main/        主进程：托盘、弹窗窗口、Home Assistant WebSocket 客户端
-src/preload/     contextBridge 暴露给渲染进程的 IPC 接口
-src/renderer/    React 界面（面板、房间分组、各类实体卡片、设置页）
-src/shared/      主进程与界面共用的类型定义和实体域名表
-scripts/         图标生成脚本
-resources/       托盘与应用图标
-```
-
-## 实现说明
-
-- 实体、房间信息分别来自 `get_states`、`area_registry/list`、`device_registry/list`、`entity_registry/list`
-- 状态更新走 `subscribe_events`，只推送发生变化的实体，不会整表重发
-- 服务调用统一走 WebSocket 的 `call_service`
-- 弹窗定位会采样光标轨迹，回溯出真正的点击时刻，以兼容 MyDockFinder 这类转发点击的菜单栏工具
-
-## 说明
-
-非 Home Assistant 官方项目，与 Home Assistant 组织无关。

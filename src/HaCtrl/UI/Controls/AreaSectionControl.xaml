@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="HaCtrl.UI.Controls.AreaSectionControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:HaCtrl.UI.Controls">
+
+    <Border
+        CornerRadius="{x:Bind Palette.ModuleCornerRadius, Mode=OneWay}"
+        Background="{x:Bind Palette.ModuleBackground, Mode=OneWay}"
+        BorderBrush="{x:Bind Palette.ModuleBorderBrush, Mode=OneWay}"
+        BorderThickness="1"
+        Padding="10,9">
+
+        <StackPanel Spacing="8">
+            <!-- Room header -->
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock
+                    Text="{x:Bind ViewModel.Name, Mode=OneWay}"
+                    Foreground="{x:Bind Palette.PrimaryText, Mode=OneWay}"
+                    FontSize="12.5"
+                    FontWeight="SemiBold"
+                    VerticalAlignment="Center" />
+
+                <!-- Sensor Pills (View mode) -->
+                <StackPanel
+                    x:Name="SensorPillsPanel"
+                    Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="4"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Visibility="{x:Bind ViewModel.ShowHeaderSensors, Mode=OneWay}" />
+
+                <!-- + Add Entity (Edit mode) -->
+                <Button
+                    Grid.Column="2"
+                    Visibility="{x:Bind ViewModel.IsEditMode, Mode=OneWay}"
+                    Click="OnAddClick"
+                    Padding="8,4"
+                    MinWidth="0"
+                    MinHeight="24"
+                    CornerRadius="8"
+                    BorderThickness="0"
+                    Background="{x:Bind Palette.PillBackground, Mode=OneWay}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <controls:VectorIcon IconName="plus" Size="12" StrokeThickness="2.2" Foreground="{StaticResource AccentBlueBrush}" />
+                        <TextBlock Text="添加" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource AccentBlueBrush}" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- Sensor Tiles (Edit mode only) -->
+            <Grid
+                x:Name="EditSensorsGrid"
+                ColumnSpacing="8"
+                RowSpacing="8"
+                Visibility="{x:Bind ViewModel.ShowEditSensors, Mode=OneWay}" />
+
+            <!-- Device Control Cards & Compact Switch Tiles -->
+            <Grid
+                x:Name="ControlsGrid"
+                ColumnSpacing="8"
+                RowSpacing="8"
+                Visibility="{x:Bind ViewModel.HasControls, Mode=OneWay}" />
+        </StackPanel>
+    </Border>
+</UserControl>

@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="HaCtrl.UI.Controls.CapsuleSlider"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid
+        x:Name="TrackGrid"
+        Height="28"
+        CornerRadius="14"
+        Background="{x:Bind Palette.SliderTrackBackground, Mode=OneWay}"
+        PointerPressed="OnTrackPointerPressed"
+        PointerMoved="OnTrackPointerMoved"
+        PointerReleased="OnTrackPointerReleased"
+        PointerCanceled="OnTrackPointerCanceled"
+        PointerCaptureLost="OnTrackPointerCaptureLost"
+        PointerWheelChanged="OnTrackPointerWheelChanged"
+        SizeChanged="OnTrackSizeChanged">
+
+        <!-- Solid fill pill -->
+        <Border
+            x:Name="SolidFill"
+            HorizontalAlignment="Left"
+            Height="28"
+            CornerRadius="14"
+            IsHitTestVisible="False" />
+
+        <!-- Color temperature gradient fill -->
+        <Border
+            x:Name="TempGradientFill"
+            Height="28"
+            CornerRadius="14"
+            Visibility="Collapsed"
+            IsHitTestVisible="False">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                    <GradientStop Color="#FFFF9E3D" Offset="0.0" />
+                    <GradientStop Color="#FFFFF5E4" Offset="0.5" />
+                    <GradientStop Color="#FF8AC8FF" Offset="1.0" />
+                </LinearGradientBrush>
+            </Border.Background>
+        </Border>
+
+        <!-- Crisp outer track rim -->
+        <Border
+            CornerRadius="14"
+            BorderBrush="{x:Bind Palette.SliderTrackBorderBrush, Mode=OneWay}"
+            BorderThickness="1"
+            IsHitTestVisible="False" />
+
+        <!-- Value readout inside track -->
+        <TextBlock
+            x:Name="ValueLabel"
+            Margin="12,0,0,0"
+            VerticalAlignment="Center"
+            HorizontalAlignment="Left"
+            FontSize="11.5"
+            FontWeight="SemiBold"
+            IsHitTestVisible="False" />
+
+        <!-- Circular tactile thumb -->
+        <Border
+            x:Name="Thumb"
+            Width="22"
+            Height="22"
+            CornerRadius="11"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Center"
+            Background="#FFFFFFFF"
+            BorderBrush="#2A000000"
+            BorderThickness="1"
+            IsHitTestVisible="False">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="ThumbTransform" X="3" />
+            </Border.RenderTransform>
+        </Border>
+    </Grid>
+</UserControl>

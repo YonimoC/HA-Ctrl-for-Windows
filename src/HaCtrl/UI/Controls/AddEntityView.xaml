@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="HaCtrl.UI.Controls.AddEntityView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:HaCtrl.UI.Controls">
+
+    <StackPanel Spacing="10" Padding="2,4,2,8">
+        <!-- Search bar -->
+        <Border
+            CornerRadius="11"
+            Background="{x:Bind Palette.InputBackground, Mode=OneWay}"
+            BorderBrush="{x:Bind Palette.ModuleBorderBrush, Mode=OneWay}"
+            BorderThickness="1"
+            Padding="10,4">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <controls:VectorIcon
+                    IconName="search"
+                    Size="14"
+                    Foreground="{x:Bind Palette.MutedText, Mode=OneWay}"
+                    VerticalAlignment="Center" />
+                <TextBox
+                    x:Name="SearchTextBox"
+                    Grid.Column="1"
+                    PlaceholderText="搜索实体名称或 ID"
+                    TextChanged="OnSearchTextChanged"
+                    BorderThickness="0"
+                    Background="Transparent"
+                    Padding="0,4"
+                    IsSpellCheckEnabled="False" />
+            </Grid>
+        </Border>
+
+        <!-- Empty hint -->
+        <Border
+            Visibility="{x:Bind ViewModel.IsEmpty, Mode=OneWay}"
+            CornerRadius="{x:Bind Palette.ModuleCornerRadius, Mode=OneWay}"
+            Background="{x:Bind Palette.ModuleBackground, Mode=OneWay}"
+            BorderBrush="{x:Bind Palette.ModuleBorderBrush, Mode=OneWay}"
+            BorderThickness="1"
+            Padding="18,22">
+            <TextBlock
+                Text="没有可添加的实体了。实体列表来自 Home Assistant，先在那边添加设备即可。"
+                Foreground="{x:Bind Palette.SecondaryText, Mode=OneWay}"
+                FontSize="12.5"
+                TextWrapping="Wrap"
+                TextAlignment="Center" />
+        </Border>
+
+        <!-- Candidates list -->
+        <StackPanel x:Name="CandidatesPanel" Spacing="6" />
+    </StackPanel>
+</UserControl>
