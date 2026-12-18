@@ -31,7 +31,7 @@ public static class SdfIconRenderer
         bool isLightSurface)
     {
         string normalized = string.IsNullOrEmpty(iconName) ? "plug" : iconName;
-        int clampedBadge = Math.Clamp(badgePixelSize, 16, 128);
+        int clampedBadge = Math.Clamp(badgePixelSize, 12, 128);
         int clampedIcon = Math.Clamp(iconPixelSize, 8, clampedBadge);
         uint badgeArgb = ((uint)badgeColor.A << 24) | ((uint)badgeColor.R << 16) | ((uint)badgeColor.G << 8) | badgeColor.B;
         uint iconArgb = ((uint)iconColor.A << 24) | ((uint)iconColor.R << 16) | ((uint)iconColor.G << 8) | iconColor.B;
@@ -231,6 +231,7 @@ public static class SdfIconRenderer
         "temp" => IconTemp(x, y),
         "stop" => IconStop(x, y),
         "drag" => IconDrag(x, y),
+        "alert" => IconAlert(x, y),
         _ => IconPower(x, y)
     };
 
@@ -578,5 +579,12 @@ public static class SdfIconRenderer
         double dSq = Math.Min(d0Sq, Math.Min(d1Sq, d2Sq));
         double minCross = Math.Min(c0, Math.Min(c1, c2));
         return -Math.Sqrt(dSq) * Math.Sign(minCross);
+    }
+
+    private static double IconAlert(double x, double y)
+    {
+        double stem = SdSegment(x, y, 0.50, 0.19, 0.50, 0.52, 0.085);
+        double dot = SdCircle(x, y, 0.50, 0.79, 0.090);
+        return Math.Min(stem, dot);
     }
 }

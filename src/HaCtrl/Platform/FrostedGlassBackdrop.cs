@@ -34,7 +34,7 @@ public sealed class FrostedGlassBackdrop : CompositionBrushBackdrop
     private double _windowWidth = 424;
     private double _windowHeight = 460;
     private double _shadowMargin = 22;
-    private double _cornerRadius = 20;
+    private double _cornerRadius = 24;
     private double _scale = 1.0;
 
     public bool IsFrostedEnabled => _frostedEnabled;
@@ -63,7 +63,7 @@ public sealed class FrostedGlassBackdrop : CompositionBrushBackdrop
         var blurEffect = new GaussianBlurEffect
         {
             Name = "Blur",
-            BlurAmount = 26.0f,
+            BlurAmount = 14.0f,
             BorderMode = EffectBorderMode.Hard,
             Optimization = EffectOptimization.Balanced,
             Source = new Wuc.CompositionEffectSourceParameter("Backdrop")
@@ -176,8 +176,8 @@ public sealed class FrostedGlassBackdrop : CompositionBrushBackdrop
     private static (Wui.Color Tint, float Saturation) ThemeParams(bool isDark)
     {
         return isDark
-            ? (Wui.Color.FromArgb(0xB0, 0x16, 0x18, 0x20), 1.42f)
-            : (Wui.Color.FromArgb(0xBA, 0xF3, 0xF4, 0xF8), 1.55f);
+            ? (Wui.Color.FromArgb(0x52, 0x0B, 0x0F, 0x18), 1.80f)
+            : (Wui.Color.FromArgb(0x3C, 0xF4, 0xF7, 0xFC), 1.90f);
     }
 
     protected override void OnTargetConnected(Muc.ICompositionSupportsSystemBackdrop connectedTarget, XamlRoot xamlRoot)

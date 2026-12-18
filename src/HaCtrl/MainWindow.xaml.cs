@@ -25,7 +25,8 @@ public sealed partial class MainWindow : Window
 
     private readonly SingleInstanceGuard _singleInstance;
     private readonly ConfigStore _configStore = new();
-    private readonly HaWebSocketClient _haClient = new();
+    private readonly WindowsNetworkEnvironmentProvider _networkProvider = new();
+    private readonly HaWebSocketClient _haClient;
     private readonly CursorTracker _cursorTracker = new();
     private readonly FrostedGlassBackdrop _backdrop = new();
 
@@ -34,6 +35,7 @@ public sealed partial class MainWindow : Window
     private readonly IntPtr _hwnd;
 
     private HollowDropShadowHelper? _shadow;
+    private Microsoft.UI.Composition.CompositionRoundedRectangleGeometry? _panelClipGeometry;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _heightTimer;
     private bool _activatedOnce;
     private bool _isExiting;
@@ -44,10 +46,11 @@ public sealed partial class MainWindow : Window
     public MainWindow(SingleInstanceGuard singleInstance, bool forceShowOnLaunch)
     {
         _singleInstance = singleInstance;
+        _haClient = new HaWebSocketClient(_networkProvider);
         InitializeComponent();
 
         _hwnd = WindowNative.GetWindowHandle(this);
-        ViewModel = new MainViewModel(_configStore, _haClient, DispatcherQueue);
+        ViewModel = new MainViewModel(_configStore, _haClient, DispatcherQueue, _networkProvider);
 
         _tray = new TrayIconService(_hwnd);
         _windowController = new PanelWindowController(
@@ -80,6 +83,7 @@ public sealed partial class MainWindow : Window
     public bool ShowBackButton => !ViewModel.IsHomeView;
     public bool ShowEditButton => ViewModel.IsHomeView && ViewModel.IsConnected;
     public bool ShowTileEditor => ViewModel.EditingItem is not null;
+    public bool ShowDeviceDetail => ViewModel.DetailItem is not null;
     public string EditButtonLabel => ViewModel.IsEditMode ? "完成" : "编辑";
 
     public Brush EditButtonBackground =>
@@ -99,12 +103,20 @@ public sealed partial class MainWindow : Window
     public Brush ConnectingIconBrush =>
         ViewModel.IsStatusError ? ErrorBrush : Palette.SecondaryText;
 
-    public string ConnectingTitle => ViewModel.IsStatusError ? "连接失败" : "正在连接…";
+    public string ConnectingTitle => ViewModel.IsStatusError
+        ? "连接失败"
+        : ViewModel.ActiveRoute switch
+        {
+            ConnectionRoute.Internal => "正在连接（内网）…",
+            ConnectionRoute.External => "正在连接（外网）…",
+            _ => "正在连接…"
+        };
     public string ConnectingSubtitle => ViewModel.StatusError ?? "正在读取服务器上的实体。";
 
     private void WireEvents()
     {
         RootGrid.Loaded += OnRootLoaded;
+        PanelInnerGrid.SizeChanged += (_, _) => UpdatePanelInnerClip();
         AppWindow.Closing += (_, args) =>
         {
             if (!_isExiting)
@@ -120,6 +132,7 @@ public sealed partial class MainWindow : Window
         _tray.ExitRequested += () => DispatcherQueue.TryEnqueue(ExitApplication);
 
         _windowController.PanelShowing += () => ViewModel.OnPanelShown();
+        _windowController.PanelHidden += () => ViewModel.OnPanelHidden();
         _windowController.ReconnectNeeded += () => ViewModel.EnsureConnectedOnOpen();
         _windowController.GeometryChanged += (w, h, scale) =>
         {
@@ -136,7 +149,8 @@ public sealed partial class MainWindow : Window
             Bindings.Update();
             if (e.PropertyName is nameof(MainViewModel.CurrentView) or nameof(MainViewModel.ShowRoomFilter)
                 or nameof(MainViewModel.ShowEmptyUnconfigured) or nameof(MainViewModel.ShowConnectingOrError)
-                or nameof(MainViewModel.ShowEmptyDashboard) or nameof(MainViewModel.ShowDashboardList))
+                or nameof(MainViewModel.ShowEmptyDashboard) or nameof(MainViewModel.ShowDashboardList)
+                or nameof(MainViewModel.DetailItem) or nameof(MainViewModel.EditingItem))
             {
                 ScheduleMeasure();
             }
@@ -148,13 +162,13 @@ public sealed partial class MainWindow : Window
             }
         };
 
-        ViewModel.VisibleAreaGroups.CollectionChanged += (_, _) =>
+        ViewModel.AreaGroupsRebuilt += () =>
         {
             RebuildAreaGroups();
             ScheduleMeasure();
         };
 
-        ViewModel.AreaFilters.CollectionChanged += (_, _) => RebuildRoomFilters();
+        ViewModel.AreaFiltersRebuilt += RebuildRoomFilters;
         Palette.PropertyChanged += (_, _) => Bindings.Update();
     }
 
@@ -180,6 +194,7 @@ public sealed partial class MainWindow : Window
         double h = _windowController.CurrentCardHeightDip + PanelWindowController.ShadowMarginDip * 2;
         _backdrop.UpdateGeometry(w, h, PanelWindowController.ShadowMarginDip, radius, scale);
         _shadow?.UpdateGeometry(w, h, PanelWindowController.ShadowMarginDip, radius);
+        UpdatePanelInnerClip();
 
         Bindings.Update();
     }
@@ -219,9 +234,29 @@ public sealed partial class MainWindow : Window
     {
         _shadow ??= new HollowDropShadowHelper(ShadowHost);
         ApplyThemeAndStyle(ViewModel.UiStyle, RootGrid.ActualTheme == ElementTheme.Dark);
+        UpdatePanelInnerClip();
         RebuildRoomFilters();
         RebuildAreaGroups();
         ScheduleMeasure();
+    }
+
+    private void UpdatePanelInnerClip()
+    {
+        double w = PanelInnerGrid.ActualWidth;
+        double h = PanelInnerGrid.ActualHeight;
+        if (w <= 0 || h <= 0) return;
+
+        float radius = (float)Math.Max(0, Palette.PanelCornerRadius.TopLeft - 1);
+        if (_panelClipGeometry is null)
+        {
+            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PanelInnerGrid);
+            var compositor = visual.Compositor;
+            _panelClipGeometry = compositor.CreateRoundedRectangleGeometry();
+            visual.Clip = compositor.CreateGeometricClip(_panelClipGeometry);
+        }
+
+        _panelClipGeometry.Size = new System.Numerics.Vector2((float)w, (float)h);
+        _panelClipGeometry.CornerRadius = new System.Numerics.Vector2(radius, radius);
     }
 
     private void OnRootActualThemeChanged(FrameworkElement sender, object args)
@@ -242,13 +277,14 @@ public sealed partial class MainWindow : Window
                 MinWidth = 0,
                 MinHeight = 26,
                 CornerRadius = new CornerRadius(13),
-                BorderThickness = new Thickness(0),
+                BorderThickness = chip.IsSelected ? new Thickness(0) : new Thickness(1),
+                BorderBrush = Palette.PillBorderBrush,
                 FontSize = 11.5,
                 FontWeight = chip.IsSelected
                     ? Microsoft.UI.Text.FontWeights.SemiBold
                     : Microsoft.UI.Text.FontWeights.Normal,
                 Background = chip.IsSelected ? Palette.PillActiveBackground : Palette.PillBackground,
-                Foreground = chip.IsSelected ? Palette.PillActiveForeground : Palette.SecondaryText
+                Foreground = chip.IsSelected ? Palette.PillActiveForeground : Palette.PrimaryText
             };
             string? key = chip.AreaKey;
             btn.Click += (_, _) => ViewModel.SelectAreaFilter(key);
@@ -256,13 +292,24 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void DetachAreaGroups()
+    {
+        foreach (var child in AreaGroupsPanel.Children)
+        {
+            if (child is IDetachableControl detachable)
+                detachable.Detach();
+        }
+        AreaGroupsPanel.Children.Clear();
+    }
+
     private void RebuildAreaGroups()
     {
-        AreaGroupsPanel.Children.Clear();
+        DetachAreaGroups();
         foreach (var group in ViewModel.VisibleAreaGroups)
         {
             var ctrl = new AreaSectionControl { ViewModel = group };
             ctrl.AddEntityRequested += areaKey => ViewModel.OpenAddEntity(areaKey);
+            ctrl.DetailEntityRequested += entityId => ViewModel.OpenDeviceDetail(entityId);
             ctrl.EditEntityRequested += entityId => ViewModel.OpenTileEditor(entityId);
             ctrl.RemoveEntityRequested += entityId => ViewModel.RemoveEntityFromDashboard(entityId);
             ctrl.ReorderEntityRequested += (areaKey, fromId, toId) => ViewModel.ReorderEntity(areaKey, fromId, toId);
@@ -281,7 +328,7 @@ public sealed partial class MainWindow : Window
 
     private void MeasureAndResize()
     {
-        if (!_activatedOnce) return;
+        if (!_activatedOnce || !_windowController.IsVisible) return;
         double headerH = 46;
         double filterH = ViewModel.ShowRoomFilter && RoomFilterScroll.ActualHeight > 0
             ? RoomFilterScroll.ActualHeight
@@ -289,7 +336,12 @@ public sealed partial class MainWindow : Window
         double bodyH = ScrollContentPanel.ActualHeight;
         if (bodyH <= 0) return;
 
-        double totalCardH = headerH + filterH + bodyH + 24;
+        double totalCardH = headerH + filterH + bodyH + 2;
+        if (ViewModel.DetailItem is not null)
+            totalCardH = Math.Max(totalCardH, DetailOverlay.DesiredCardHeight);
+        else if (ViewModel.EditingItem is not null)
+            totalCardH = Math.Max(totalCardH, 320);
+
         _windowController.ResizeToContentHeight(totalCardH);
     }
 
@@ -305,7 +357,6 @@ public sealed partial class MainWindow : Window
     private void OnToggleEditClick(object sender, RoutedEventArgs e) => ViewModel.ToggleEditMode();
     private void OnOpenSettingsClick(object sender, RoutedEventArgs e) => ViewModel.OpenSettings();
     private void OnBackClick(object sender, RoutedEventArgs e) => ViewModel.NavigateHome();
-    private void OnReconnectClick(object sender, RoutedEventArgs e) => ViewModel.RefreshConnection();
     private void OnReconnectClickFromChild() => ViewModel.RefreshConnection();
     private void OnAddFromEmptyClick(object sender, RoutedEventArgs e) => ViewModel.OpenAddEntity(null);
 
@@ -314,17 +365,21 @@ public sealed partial class MainWindow : Window
 
     private void OnTileEditorRemove(string entityId) => ViewModel.RemoveEntityFromDashboard(entityId);
     private void OnTileEditorClose() => ViewModel.CloseTileEditor();
+    private void OnDeviceDetailClose() => ViewModel.CloseDeviceDetail();
 
     private void ExitApplication()
     {
         _isExiting = true;
         _heightTimer?.Stop();
+        DetachAreaGroups();
         _cursorTracker.Dispose();
         _windowController.Dispose();
         _tray.Dispose();
         _haClient.Dispose();
+        _networkProvider.Dispose();
         ViewModel.Dispose();
         _shadow?.Dispose();
+        _panelClipGeometry?.Dispose();
         _singleInstance.Dispose();
         Close();
         Application.Current.Exit();

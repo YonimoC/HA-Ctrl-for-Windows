@@ -2,6 +2,7 @@ using System.Text.Json;
 using HaCtrl.Core.HomeAssistant;
 using HaCtrl.Core.Models;
 using HaCtrl.Core.Services;
+using HaCtrl.ViewModels;
 using Xunit;
 
 namespace HaCtrl.Tests;
@@ -150,5 +151,232 @@ public sealed class HaLogicTests
     {
         Assert.Equal("检测到", EntityGroupingService.FormatSensorValue(MakeState("binary_sensor.door", "on")));
         Assert.Equal("未检测", EntityGroupingService.FormatSensorValue(MakeState("binary_sensor.door", "off")));
+    }
+
+    [Fact]
+    public void FormatSensorValue_FormatsUnavailableAndUnknownBeforeUnit()
+    {
+        Assert.Equal("不可用", EntityGroupingService.FormatSensorValue(MakeState("sensor.temp", "unavailable", new() { ["unit_of_measurement"] = "°C" })));
+        Assert.Equal("未知", EntityGroupingService.FormatSensorValue(MakeState("sensor.temp", "unknown", new() { ["unit_of_measurement"] = "°C" })));
+        Assert.Equal("不可用", EntityGroupingService.FormatSensorValue(MakeState("binary_sensor.door", "unavailable")));
+        Assert.Equal("未知", EntityGroupingService.FormatSensorValue(MakeState("binary_sensor.door", "unknown")));
+    }
+
+    [Theory]
+    [InlineData("switch.plug", "switch")]
+    [InlineData("light.desk", "light")]
+    [InlineData("climate.ac", "climate")]
+    [InlineData("cover.curtain", "cover")]
+    [InlineData("fan.purifier", "fan")]
+    [InlineData("sensor.temp", "sensor")]
+    [InlineData("binary_sensor.door", "binary_sensor")]
+    public void EntityItemViewModel_UnavailableBlocksActionsAndShowsStatus(string entityId, string domain)
+    {
+        var calls = new List<ServiceCall>();
+        using var debouncer = new DebounceDispatcher();
+        var vm = new EntityItemViewModel(
+            new EntityMeta(entityId, "测试设备", "living", domain),
+            MakeState(entityId, "unavailable", new()
+            {
+                ["brightness"] = 180,
+                ["current_position"] = 50,
+                ["percentage"] = 60,
+                ["temperature"] = 24,
+                ["unit_of_measurement"] = "°C"
+            }),
+            call =>
+            {
+                calls.Add(call);
+                return Task.FromResult(ServiceResult.Success);
+            },
+            debouncer);
+
+        Assert.True(vm.IsUnavailable);
+        Assert.False(vm.IsOn);
+        Assert.False(vm.CanQuickToggle);
+        Assert.Equal("不可用", vm.StatusText);
+
+        vm.ActivateQuickAction();
+        vm.ScrubLightBrightness(50);
+        vm.ScrubLightKelvin(4000);
+        vm.AdjustClimateTarget(1);
+        vm.SetClimateTargetTemperature(26);
+        vm.SetHvacMode("cool");
+        vm.SetFanMode("auto");
+        vm.ScrubCoverPosition(30);
+        vm.CallCoverCommand("open_cover");
+        vm.ScrubFanPercentage(40);
+        vm.SetFanPresetMode("auto");
+
+        Assert.Empty(calls);
+    }
+
+    [Fact]
+    public void EntityItemViewModel_SceneUnknownStaysTriggerableWhileSwitchUnknownIsUnavailable()
+    {
+        var calls = new List<ServiceCall>();
+        using var debouncer = new DebounceDispatcher();
+        Func<ServiceCall, Task<ServiceResult>> callSvc = call =>
+        {
+            calls.Add(call);
+            return Task.FromResult(ServiceResult.Success);
+        };
+
+        var unknownSwitch = new EntityItemViewModel(
+            new EntityMeta("switch.test", "插座", "living", "switch"),
+            MakeState("switch.test", "unknown"),
+            callSvc,
+            debouncer);
+
+        Assert.True(unknownSwitch.IsUnavailable);
+        Assert.True(unknownSwitch.IsUnknown);
+        Assert.Equal("未知", unknownSwitch.StatusText);
+        Assert.False(unknownSwitch.CanQuickToggle);
+        unknownSwitch.ActivateQuickAction();
+        Assert.Empty(calls);
+
+        var unknownScene = new EntityItemViewModel(
+            new EntityMeta("scene.movie", "观影模式", "living", "scene"),
+            MakeState("scene.movie", "unknown"),
+            callSvc,
+            debouncer);
+
+        Assert.False(unknownScene.IsUnavailable);
+        Assert.Equal("场景", unknownScene.StatusText);
+        Assert.True(unknownScene.CanQuickToggle);
+        unknownScene.ActivateQuickAction();
+        Assert.Single(calls);
+        Assert.Equal("scene", calls[0].Domain);
+        Assert.Equal("turn_on", calls[0].Service);
+
+        var unavailableScene = new EntityItemViewModel(
+            new EntityMeta("scene.offline", "离线场景", "living", "scene"),
+            MakeState("scene.offline", "unavailable"),
+            callSvc,
+            debouncer);
+
+        Assert.True(unavailableScene.IsUnavailable);
+        Assert.Equal("不可用", unavailableScene.StatusText);
+        unavailableScene.ActivateQuickAction();
+        Assert.Single(calls);
+    }
+
+    [Fact]
+    public async Task EntityItemViewModel_ClimateQuickToggleAndFanPresetWorkAsync()
+    {
+        var calls = new List<ServiceCall>();
+        using var debouncer = new DebounceDispatcher();
+        Func<ServiceCall, Task<ServiceResult>> callSvc = call =>
+        {
+            calls.Add(call);
+            return Task.FromResult(ServiceResult.Success);
+        };
+
+        var climate = new EntityItemViewModel(
+            new EntityMeta("climate.ac", "客厅空调", "living", "climate"),
+            MakeState("climate.ac", "cool", new()
+            {
+                ["min_temp"] = 16,
+                ["max_temp"] = 30,
+                ["target_temp_step"] = 0.5,
+                ["temperature"] = 25
+            }),
+            callSvc,
+            debouncer);
+
+        climate.ActivateQuickAction();
+        Assert.Single(calls);
+        Assert.Equal("climate", calls[0].Domain);
+        Assert.Equal("turn_off", calls[0].Service);
+
+        climate.UpdateState(MakeState("climate.ac", "off", new()
+        {
+            ["min_temp"] = 16,
+            ["max_temp"] = 30,
+            ["target_temp_step"] = 0.5,
+            ["temperature"] = 25
+        }));
+        climate.ActivateQuickAction();
+        Assert.Equal(2, calls.Count);
+        Assert.Equal("turn_on", calls[1].Service);
+
+        climate.UpdateState(MakeState("climate.ac", "cool", new()
+        {
+            ["min_temp"] = 16,
+            ["max_temp"] = 30,
+            ["target_temp_step"] = 0.5,
+            ["temperature"] = 25
+        }));
+        climate.SetClimateTargetTemperature(23.4);
+        Assert.Equal(23.5, climate.TargetTemperature);
+        await Task.Delay(220);
+        Assert.Equal(3, calls.Count);
+        Assert.Equal("set_temperature", calls[2].Service);
+        Assert.Equal(23.5, calls[2].Data!["temperature"]);
+
+        var fan = new EntityItemViewModel(
+            new EntityMeta("fan.purifier", "空气净化器", "living", "fan"),
+            MakeState("fan.purifier", "on", new()
+            {
+                ["percentage"] = 50,
+                ["preset_modes"] = new[] { "auto", "silent", "favorite" },
+                ["preset_mode"] = "auto"
+            }),
+            callSvc,
+            debouncer);
+
+        Assert.Equal("静音", HvacLabels.TranslatePresetMode("Silent"));
+        fan.SetFanPresetMode("silent");
+        Assert.Equal(4, calls.Count);
+        Assert.Equal("fan", calls[3].Domain);
+        Assert.Equal("set_preset_mode", calls[3].Service);
+        Assert.Equal("silent", calls[3].Data!["preset_mode"]);
+    }
+
+    [Fact]
+    public void EntityItemViewModel_UpdateMetaAndUpdateStateMinimizePropertyChangedNoise()
+    {
+        using var debouncer = new DebounceDispatcher();
+        var meta = new EntityMeta("light.desk", "桌灯", "living", "light");
+        var vm = new EntityItemViewModel(
+            meta,
+            MakeState("light.desk", "off"),
+            _ => Task.FromResult(ServiceResult.Success),
+            debouncer);
+
+        var events = new List<string?>();
+        vm.PropertyChanged += (_, e) => events.Add(e.PropertyName);
+
+        vm.UpdateMeta(new EntityMeta("light.desk", "桌灯", "living", "light"));
+        Assert.Empty(events);
+
+        vm.UpdateMeta(new EntityMeta("light.desk", "书桌灯", "living", "light"));
+        Assert.Equal(["Name"], events);
+
+        events.Clear();
+        vm.UpdateState(MakeState("light.desk", "on", new() { ["brightness"] = 128 }));
+        Assert.Single(events);
+        Assert.Equal(string.Empty, events[0]);
+    }
+
+    [Fact]
+    public void DomainsAndBuildMeta_FilterUnsupportedDomains()
+    {
+        Assert.False(Domains.IsSupportedDomain(Domains.DomainOf("person.alice")));
+        Assert.False(Domains.IsSupportedDomain(Domains.DomainOf("device_tracker.phone")));
+        Assert.False(Domains.IsSupportedDomain(Domains.DomainOf("event.button")));
+        Assert.True(Domains.IsSupportedDomain(Domains.DomainOf("light.living")));
+
+        var states = new List<EntityState>
+        {
+            MakeState("person.alice", "home"),
+            MakeState("device_tracker.phone", "home"),
+            MakeState("event.button", "2026-12-08T12:00:00Z"),
+            MakeState("light.living", "on")
+        };
+
+        var meta = EntityGroupingService.BuildMeta(states, Array.Empty<RawEntityRegistryEntry>(), Array.Empty<RawDeviceRecord>());
+        Assert.Single(meta);
+        Assert.True(meta.ContainsKey("light.living"));
     }
 }

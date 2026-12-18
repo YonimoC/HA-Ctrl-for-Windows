@@ -8,7 +8,15 @@ public enum UiStyle
 
 public sealed record UiSettings(UiStyle Style = UiStyle.MacOs);
 
-public sealed record ServerConfigInfo(string Url, bool HasToken);
+public sealed record ServerConnectionConfig(
+    string InternalUrl = "",
+    string ExternalUrl = "",
+    string InternalWifiSsid = "")
+{
+    public bool HasAnyUrl =>
+        !string.IsNullOrWhiteSpace(InternalUrl) ||
+        !string.IsNullOrWhiteSpace(ExternalUrl);
+}
 
 public sealed class DashboardConfig
 {

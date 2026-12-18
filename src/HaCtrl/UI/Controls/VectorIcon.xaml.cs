@@ -26,11 +26,15 @@ public sealed partial class VectorIcon : UserControl
         new PropertyMetadata(1.75));
 
     private XamlRoot? _subscribedXamlRoot;
+    private long _fgCallbackToken;
+    private bool _hasRendered;
+    private string? _lastIconName;
+    private int _lastPixelSize;
+    private uint _lastColorArgb;
 
     public VectorIcon()
     {
         InitializeComponent();
-        _ = RegisterPropertyChangedCallback(ForegroundProperty, OnForegroundChanged);
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         ActualThemeChanged += OnActualThemeChanged;
@@ -83,12 +87,19 @@ public sealed partial class VectorIcon : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (_fgCallbackToken == 0)
+            _fgCallbackToken = RegisterPropertyChangedCallback(ForegroundProperty, OnForegroundChanged);
         AttachXamlRoot();
         RenderIcon();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        if (_fgCallbackToken != 0)
+        {
+            UnregisterPropertyChangedCallback(ForegroundProperty, _fgCallbackToken);
+            _fgCallbackToken = 0;
+        }
         DetachXamlRoot();
     }
 
@@ -127,10 +138,25 @@ public sealed partial class VectorIcon : UserControl
         double dipSize = Size > 0 ? Size : 16.0;
         double scale = XamlRoot?.RasterizationScale is > 0 and var s ? s : 1.0;
         int pixelSize = Math.Max(8, (int)Math.Round(dipSize * scale));
+        Color fg = ResolveForegroundColor();
+        uint argb = ((uint)fg.A << 24) | ((uint)fg.R << 16) | ((uint)fg.G << 8) | fg.B;
+
+        if (_hasRendered &&
+            _lastPixelSize == pixelSize &&
+            _lastColorArgb == argb &&
+            string.Equals(_lastIconName, IconName, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _hasRendered = true;
+        _lastIconName = IconName;
+        _lastPixelSize = pixelSize;
+        _lastColorArgb = argb;
 
         IconImage.Width = pixelSize / scale;
         IconImage.Height = pixelSize / scale;
-        IconImage.Source = SdfIconRenderer.GetBitmap(IconName, pixelSize, ResolveForegroundColor());
+        IconImage.Source = SdfIconRenderer.GetBitmap(IconName, pixelSize, fg);
     }
 
     private Color ResolveForegroundColor()

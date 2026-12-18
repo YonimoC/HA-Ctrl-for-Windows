@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using HaCtrl.UI.Themes;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -8,7 +9,7 @@ using Windows.UI;
 
 namespace HaCtrl.UI.Controls;
 
-public sealed partial class CapsuleSlider : UserControl
+public sealed partial class CapsuleSlider : UserControl, IDetachableControl
 {
     public static readonly DependencyProperty MinimumProperty = DependencyProperty.Register(
         nameof(Minimum), typeof(double), typeof(CapsuleSlider), new PropertyMetadata(0.0, OnLayoutPropChanged));
@@ -35,6 +36,8 @@ public sealed partial class CapsuleSlider : UserControl
 
     private bool _dragging;
     private uint? _capturedPointerId;
+    private bool _paletteSubscribed;
+    private bool _detached;
 
     public ThemePalette Palette => ThemePalette.Current;
 
@@ -44,8 +47,45 @@ public sealed partial class CapsuleSlider : UserControl
     {
         InitializeComponent();
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
-        Palette.PropertyChanged += (_, _) => UpdateVisuals();
-        Loaded += (_, _) => UpdateVisuals();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_detached) return;
+        if (!_paletteSubscribed)
+        {
+            Palette.PropertyChanged += OnPalettePropertyChanged;
+            _paletteSubscribed = true;
+        }
+        UpdateVisuals();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_paletteSubscribed)
+        {
+            Palette.PropertyChanged -= OnPalettePropertyChanged;
+            _paletteSubscribed = false;
+        }
+    }
+
+    public void Detach()
+    {
+        if (_detached) return;
+        _detached = true;
+        if (_paletteSubscribed)
+        {
+            Palette.PropertyChanged -= OnPalettePropertyChanged;
+            _paletteSubscribed = false;
+        }
+        Bindings.StopTracking();
+    }
+
+    private void OnPalettePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!_detached) UpdateVisuals();
     }
 
     public double Minimum

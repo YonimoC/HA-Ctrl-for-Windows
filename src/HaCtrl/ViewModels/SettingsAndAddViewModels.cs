@@ -10,9 +10,16 @@ public sealed record AreaFilterChip(string? AreaKey, string Name, bool IsSelecte
 public partial class SettingsViewModel : ObservableObject
 {
     private readonly MainViewModel _main;
+    private string? _currentWifiSsid;
 
     [ObservableProperty]
-    public partial string ServerUrl { get; set; } = string.Empty;
+    public partial string InternalUrl { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string ExternalUrl { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string InternalWifiSsid { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial string TokenInput { get; set; } = string.Empty;
@@ -26,6 +33,12 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     public partial bool AutoStartEnabled { get; set; }
 
+    [ObservableProperty]
+    public partial string CurrentWifiHint { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool CanFillCurrentWifi { get; set; }
+
     public SettingsViewModel(MainViewModel main)
     {
         _main = main;
@@ -36,35 +49,156 @@ public partial class SettingsViewModel : ObservableObject
     public bool IsMacOsStyle => _main.UiStyle == UiStyle.MacOs;
     public bool IsWindowsStyle => _main.UiStyle == UiStyle.Windows;
     public ConnectionStatus ConnectionStatus => _main.Status;
+    public ConnectionRoute ActiveRoute => _main.ActiveRoute;
     public string? ConnectionError => _main.StatusError;
-    public string? TokenHelpUrl => HaUrlHelper.TokenPageUrl(_main.ServerUrl);
+    public bool IsConnectionError => ConnectionStatus == ConnectionStatus.Error;
+
+    public string? TokenHelpUrl => HaUrlHelper.TokenPageUrl(
+        !string.IsNullOrWhiteSpace(_main.ActiveUrl)
+            ? _main.ActiveUrl
+            : !string.IsNullOrWhiteSpace(InternalUrl)
+                ? InternalUrl
+                : !string.IsNullOrWhiteSpace(ExternalUrl)
+                    ? ExternalUrl
+                    : !string.IsNullOrWhiteSpace(_main.InternalUrl)
+                        ? _main.InternalUrl
+                        : _main.ExternalUrl);
+
     public bool HasTokenHelpUrl => !string.IsNullOrEmpty(TokenHelpUrl);
 
-    public string ConnectionStatusLabel => ConnectionStatus switch
+    public string ConnectionStatusLabel => (ConnectionStatus, ActiveRoute) switch
     {
-        ConnectionStatus.Connected => "已连接",
-        ConnectionStatus.Connecting => "连接中…",
-        ConnectionStatus.Error => "连接失败",
+        (ConnectionStatus.Connected, ConnectionRoute.Internal) => "已连接 · 内网",
+        (ConnectionStatus.Connected, ConnectionRoute.External) => "已连接 · 外网",
+        (ConnectionStatus.Connected, _) => "已连接",
+        (ConnectionStatus.Connecting, ConnectionRoute.Internal) => "连接中（内网）…",
+        (ConnectionStatus.Connecting, ConnectionRoute.External) => "连接中（外网）…",
+        (ConnectionStatus.Connecting, _) => "连接中…",
+        (ConnectionStatus.Error, _) => "连接失败",
         _ => "未连接"
     };
 
+    public string? ConnectionDetailText => !string.IsNullOrEmpty(ConnectionError)
+        ? ConnectionError
+        : ConnectionStatus == ConnectionStatus.Connected
+            ? HaUrlHelper.FormatDisplayHost(_main.ActiveUrl)
+            : null;
+
+    public string RoutingRuleHint
+    {
+        get
+        {
+            bool hasInternal = !string.IsNullOrWhiteSpace(InternalUrl);
+            bool hasExternal = !string.IsNullOrWhiteSpace(ExternalUrl);
+
+            if (hasInternal && hasExternal)
+            {
+                return ConnectionRouteResolver.ParseWifiSsids(InternalWifiSsid).Count > 0
+                    ? "连上指定 Wi-Fi 时走内网（连不上自动切外网），连其他 Wi-Fi 直接走外网；有线或无法读取 Wi-Fi 时先试内网再切外网。"
+                    : "未填写 Wi-Fi 名称时，默认优先使用内网（3 秒内不可达自动切外网）。";
+            }
+
+            if (hasInternal)
+                return "当前仅填写内网地址，将始终通过内网连接（可按需补充外网地址）。";
+
+            if (hasExternal)
+                return "当前仅填写外网地址，将始终通过外网连接（可按需补充内网地址）。";
+
+            return "内网与外网地址可只填其一，也可同时填写以支持内外网自动切换。";
+        }
+    }
+
     public string TokenPlaceholder => HasSavedToken ? "已保存，留空则不修改" : "粘贴长期访问令牌";
+
+    partial void OnInternalUrlChanged(string value)
+    {
+        OnPropertyChanged(nameof(RoutingRuleHint));
+        OnPropertyChanged(nameof(TokenHelpUrl));
+        OnPropertyChanged(nameof(HasTokenHelpUrl));
+    }
+
+    partial void OnExternalUrlChanged(string value)
+    {
+        OnPropertyChanged(nameof(RoutingRuleHint));
+        OnPropertyChanged(nameof(TokenHelpUrl));
+        OnPropertyChanged(nameof(HasTokenHelpUrl));
+    }
+
+    partial void OnInternalWifiSsidChanged(string value)
+    {
+        OnPropertyChanged(nameof(RoutingRuleHint));
+    }
 
     public void SyncFromMain()
     {
-        ServerUrl = _main.ServerUrl;
+        InternalUrl = _main.InternalUrl;
+        ExternalUrl = _main.ExternalUrl;
+        InternalWifiSsid = _main.InternalWifiSsid;
         AutoStartEnabled = StartupManager.IsEnabled();
+        RefreshWifiStatus();
         NotifyMainStatusChanged();
+    }
+
+    public void RefreshWifiStatus()
+    {
+        var wifi = _main.ProbeCurrentWifi();
+        switch (wifi.Kind)
+        {
+            case WifiProbeKind.Connected when wifi.PrimarySsid is not null:
+                _currentWifiSsid = wifi.PrimarySsid;
+                CanFillCurrentWifi = true;
+                CurrentWifiHint = $"当前 Wi-Fi：{string.Join(" / ", wifi.ConnectedSsids)}";
+                break;
+
+            case WifiProbeKind.AccessDenied:
+                _currentWifiSsid = null;
+                CanFillCurrentWifi = false;
+                CurrentWifiHint = "系统未开启位置权限，无法读取 Wi-Fi（将先试内网再切外网）";
+                break;
+
+            case WifiProbeKind.NotConnected:
+                _currentWifiSsid = null;
+                CanFillCurrentWifi = false;
+                CurrentWifiHint = "当前未连接 Wi-Fi（有线或断开时将优先试内网再切外网）";
+                break;
+
+            default:
+                _currentWifiSsid = null;
+                CanFillCurrentWifi = false;
+                CurrentWifiHint = "当前无法获取 Wi-Fi 名称（将优先试内网再切外网）";
+                break;
+        }
+    }
+
+    public void FillCurrentWifi()
+    {
+        if (string.IsNullOrWhiteSpace(_currentWifiSsid))
+            return;
+
+        var existing = ConnectionRouteResolver.ParseWifiSsids(InternalWifiSsid);
+        if (existing.Any(s => string.Equals(s, _currentWifiSsid, StringComparison.OrdinalIgnoreCase)))
+            return;
+
+        InternalWifiSsid = existing.Count == 0
+            ? _currentWifiSsid
+            : $"{string.Join(", ", existing)}, {_currentWifiSsid}";
     }
 
     public void NotifyMainStatusChanged()
     {
+        if (_main.IsSettingsView)
+            RefreshWifiStatus();
+
         OnPropertyChanged(nameof(HasSavedToken));
         OnPropertyChanged(nameof(IsMacOsStyle));
         OnPropertyChanged(nameof(IsWindowsStyle));
         OnPropertyChanged(nameof(ConnectionStatus));
+        OnPropertyChanged(nameof(ActiveRoute));
         OnPropertyChanged(nameof(ConnectionStatusLabel));
         OnPropertyChanged(nameof(ConnectionError));
+        OnPropertyChanged(nameof(ConnectionDetailText));
+        OnPropertyChanged(nameof(IsConnectionError));
+        OnPropertyChanged(nameof(RoutingRuleHint));
         OnPropertyChanged(nameof(TokenHelpUrl));
         OnPropertyChanged(nameof(HasTokenHelpUrl));
         OnPropertyChanged(nameof(TokenPlaceholder));
@@ -88,7 +222,7 @@ public partial class SettingsViewModel : ObservableObject
         IsBusy = true;
         StatusMessage = null;
 
-        var result = _main.SaveServerConfig(ServerUrl, TokenInput);
+        var result = _main.SaveServerConfig(InternalUrl, ExternalUrl, InternalWifiSsid, TokenInput);
         IsBusy = false;
         if (result.Ok)
         {
@@ -109,7 +243,8 @@ public sealed record AddCandidateItem(
     string Domain,
     string? DeviceClass,
     string AreaLabel,
-    bool JustAdded);
+    bool JustAdded,
+    bool IsUnavailable = false);
 
 public partial class AddEntityViewModel : ObservableObject
 {

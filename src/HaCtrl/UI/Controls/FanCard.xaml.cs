@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using HaCtrl.UI.Themes;
 using HaCtrl.ViewModels;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -8,7 +10,7 @@ using Windows.UI;
 
 namespace HaCtrl.UI.Controls;
 
-public sealed partial class FanCard : UserControl
+public sealed partial class FanCard : UserControl, IDetachableControl
 {
     public static readonly DependencyProperty ViewModelProperty = DependencyProperty.Register(
         nameof(ViewModel), typeof(EntityItemViewModel), typeof(FanCard), new PropertyMetadata(null, OnViewModelChanged));
@@ -17,16 +19,23 @@ public sealed partial class FanCard : UserControl
     private static readonly SolidColorBrush WhiteBrush = new(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
 
     private bool _hovered;
+    private bool _cardPressPending;
+    private Windows.Foundation.Point _cardPressOrigin;
+    private bool _paletteSubscribed;
+    private bool _vmSubscribed;
+    private bool _detached;
 
     public ThemePalette Palette => ThemePalette.Current;
 
-    public event Action<string>? EditRequested;
+    public event Action<string>? DetailRequested;
     public event Action<string>? RemoveRequested;
 
     public FanCard()
     {
         InitializeComponent();
-        Palette.PropertyChanged += (_, _) => Bindings.Update();
+        ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.Hand);
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
 
     public EntityItemViewModel? ViewModel
@@ -35,21 +44,33 @@ public sealed partial class FanCard : UserControl
         set => SetValue(ViewModelProperty, value);
     }
 
-    public Brush CardBackground =>
-        ViewModel?.IsOn == true ? Palette.TileOnBackground : (_hovered ? Palette.TileOnBackground : Palette.TileOffBackground);
+    public bool IsUnavailable => ViewModel?.IsUnavailable == true;
+    public bool IsNotEditMode => ViewModel?.IsEditMode != true;
+    public bool CanQuickToggle => ViewModel?.CanQuickToggle == true;
+    public double CardContentOpacity => IsUnavailable ? 0.78 : 1.0;
 
-    public Brush CardBorderBrush =>
-        ViewModel?.IsOn == true ? Palette.TileOnBorderBrush : Palette.TileBorderBrush;
+    public Brush CardBackground => IsUnavailable
+        ? (_hovered ? Palette.TileOffBackground : Palette.TileUnavailableBackground)
+        : (ViewModel?.IsOn == true ? Palette.TileOnBackground : (_hovered ? Palette.TileOnBackground : Palette.TileOffBackground));
 
-    public Brush IconBadgeBackground =>
-        ViewModel?.IsOn == true ? TealBrush : Palette.BadgeOffBackground;
+    public Brush CardBorderBrush => IsUnavailable
+        ? Palette.TileUnavailableBorderBrush
+        : (ViewModel?.IsOn == true ? Palette.TileOnBorderBrush : Palette.TileBorderBrush);
 
-    public Brush IconBadgeForeground =>
-        ViewModel?.IsOn == true ? WhiteBrush : Palette.BadgeOffForeground;
+    public Brush IconBadgeBackground => IsUnavailable
+        ? Palette.BadgeUnavailableBackground
+        : (ViewModel?.IsOn == true ? TealBrush : Palette.BadgeOffBackground);
+
+    public Brush IconBadgeForeground => IsUnavailable
+        ? Palette.BadgeUnavailableForeground
+        : (ViewModel?.IsOn == true ? WhiteBrush : Palette.BadgeOffForeground);
+
+    public Brush TitleForeground => IsUnavailable ? Palette.SecondaryText : Palette.PrimaryText;
+    public Brush StatusForeground => IsUnavailable ? Palette.UnavailableAccentText : Palette.SecondaryText;
 
     public string PowerTooltip => ViewModel?.IsOn == true ? "关闭风扇" : "打开风扇";
 
-    public bool ShowSlider => ViewModel is not null && !ViewModel.IsEditMode && ViewModel.IsOn;
+    public bool ShowSlider => ViewModel is not null && !ViewModel.IsEditMode && !ViewModel.IsUnavailable && ViewModel.IsOn;
 
     private static void OnViewModelChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -59,31 +80,113 @@ public sealed partial class FanCard : UserControl
 
     private void BindViewModel(EntityItemViewModel? oldVm, EntityItemViewModel? newVm)
     {
-        if (oldVm is not null) oldVm.PropertyChanged -= OnVmPropertyChanged;
-        if (newVm is not null) newVm.PropertyChanged += OnVmPropertyChanged;
+        if (oldVm is not null && _vmSubscribed)
+        {
+            oldVm.PropertyChanged -= OnVmPropertyChanged;
+            _vmSubscribed = false;
+        }
+        if (!_detached && newVm is not null)
+        {
+            newVm.PropertyChanged += OnVmPropertyChanged;
+            _vmSubscribed = true;
+        }
+        if (!_detached)
+            Bindings.Update();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_detached) return;
+        if (!_paletteSubscribed)
+        {
+            Palette.PropertyChanged += OnPalettePropertyChanged;
+            _paletteSubscribed = true;
+        }
+        if (ViewModel is not null && !_vmSubscribed)
+        {
+            ViewModel.PropertyChanged += OnVmPropertyChanged;
+            _vmSubscribed = true;
+        }
         Bindings.Update();
     }
 
-    private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => Bindings.Update();
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        UnsubscribeListeners();
+    }
+
+    public void Detach()
+    {
+        if (_detached) return;
+        _detached = true;
+        UnsubscribeListeners();
+        FanSlider.Detach();
+        Bindings.StopTracking();
+    }
+
+    private void UnsubscribeListeners()
+    {
+        if (_paletteSubscribed)
+        {
+            Palette.PropertyChanged -= OnPalettePropertyChanged;
+            _paletteSubscribed = false;
+        }
+        if (ViewModel is not null && _vmSubscribed)
+        {
+            ViewModel.PropertyChanged -= OnVmPropertyChanged;
+            _vmSubscribed = false;
+        }
+    }
+
+    private void OnPalettePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!_detached) Bindings.Update();
+    }
+
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!_detached) Bindings.Update();
+    }
 
     private void OnPowerBadgeClick(object sender, RoutedEventArgs e)
     {
-        if (ViewModel?.IsEditMode == true)
-            EditRequested?.Invoke(ViewModel.EntityId);
-        else
-            ViewModel?.ActivateQuickAction();
+        if (ViewModel?.CanQuickToggle == true)
+            ViewModel.ActivateQuickAction();
     }
 
     private void OnSliderScrubbed(double pct) => ViewModel?.ScrubFanPercentage(pct);
 
     private void OnCardPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (ViewModel?.IsEditMode == true)
+        if (ViewModel is null || ViewModel.IsEditMode) return;
+        var pt = e.GetCurrentPoint(CardBorder);
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse && !pt.Properties.IsLeftButtonPressed)
+            return;
+        if (CardInteractionHelper.IsFromInteractiveChild(e.OriginalSource, CardBorder))
+            return;
+
+        _cardPressPending = true;
+        _cardPressOrigin = pt.Position;
+    }
+
+    private void OnCardPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_cardPressPending) return;
+        _cardPressPending = false;
+        if (ViewModel is null || ViewModel.IsEditMode) return;
+        if (CardInteractionHelper.IsFromInteractiveChild(e.OriginalSource, CardBorder)) return;
+
+        var pos = e.GetCurrentPoint(CardBorder).Position;
+        double dx = pos.X - _cardPressOrigin.X;
+        double dy = pos.Y - _cardPressOrigin.Y;
+        if (dx * dx + dy * dy <= 64.0)
         {
-            EditRequested?.Invoke(ViewModel.EntityId);
+            DetailRequested?.Invoke(ViewModel.EntityId);
             e.Handled = true;
         }
     }
+
+    private void OnCardPointerCanceled(object sender, PointerRoutedEventArgs e) => _cardPressPending = false;
 
     private void OnRemoveClick(object sender, RoutedEventArgs e)
     {
@@ -99,6 +202,7 @@ public sealed partial class FanCard : UserControl
     private void OnCardPointerExited(object sender, PointerRoutedEventArgs e)
     {
         _hovered = false;
+        _cardPressPending = false;
         Bindings.Update();
     }
 }

@@ -119,7 +119,8 @@ public sealed class PanelWindowController : IDisposable
 
     public void Toggle(PanelAnchorMode mode = PanelAnchorMode.Tray)
     {
-        if (_isVisible)
+        bool actuallyVisible = _isVisible && NativeMethods.IsWindowVisible(_hwnd);
+        if (actuallyVisible)
         {
             Hide();
         }

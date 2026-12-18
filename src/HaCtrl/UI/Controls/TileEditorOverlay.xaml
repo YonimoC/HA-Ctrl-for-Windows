@@ -15,7 +15,7 @@
             VerticalAlignment="Center"
             CornerRadius="16"
             Background="{x:Bind Palette.OverlayCardBackground, Mode=OneWay}"
-            BorderBrush="{x:Bind Palette.PanelBorderBrush, Mode=OneWay}"
+            BorderBrush="{x:Bind Palette.OverlayCardBorderBrush, Mode=OneWay}"
             BorderThickness="1"
             Padding="16"
             PointerPressed="OnCardPressed">
@@ -33,7 +33,7 @@
                         Width="38"
                         Height="38"
                         CornerRadius="12"
-                        Background="{x:Bind Palette.BadgeOffBackground, Mode=OneWay}">
+                        Background="{x:Bind Palette.OverlayPillBackground, Mode=OneWay}">
                         <controls:VectorIcon
                             IconName="{x:Bind ItemIconName, Mode=OneWay}"
                             Size="20"
@@ -63,7 +63,7 @@
                         Width="28"
                         Height="28"
                         CornerRadius="14"
-                        Background="{x:Bind Palette.PillBackground, Mode=OneWay}">
+                        Background="{x:Bind Palette.OverlayPillBackground, Mode=OneWay}">
                         <controls:VectorIcon IconName="close" Size="12" StrokeThickness="2" Foreground="{x:Bind Palette.SecondaryText, Mode=OneWay}" />
                     </Button>
                 </Grid>
@@ -76,7 +76,7 @@
                             x:Name="NameTextBox"
                             PlaceholderText="{x:Bind Item.Name, Mode=OneWay}"
                             CornerRadius="9"
-                            Background="{x:Bind Palette.InputBackground, Mode=OneWay}"
+                            Background="{x:Bind Palette.OverlaySurfaceBackground, Mode=OneWay}"
                             BorderBrush="{x:Bind Palette.ModuleBorderBrush, Mode=OneWay}" />
                     </StackPanel>
 
@@ -104,7 +104,7 @@
                         Padding="12,7"
                         CornerRadius="9"
                         BorderThickness="0"
-                        Background="{x:Bind Palette.PillBackground, Mode=OneWay}"
+                        Background="{x:Bind Palette.OverlayPillBackground, Mode=OneWay}"
                         Foreground="{StaticResource DangerRedBrush}"
                         FontSize="12.5"
                         FontWeight="SemiBold"

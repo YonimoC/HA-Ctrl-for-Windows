@@ -7,52 +7,71 @@
 
     <Grid>
         <Border
+            x:Name="CardBorder"
             CornerRadius="{x:Bind Palette.TileCornerRadius, Mode=OneWay}"
             Background="{x:Bind CardBackground}"
             BorderBrush="{x:Bind CardBorderBrush}"
             BorderThickness="1"
             Padding="12,10"
             PointerPressed="OnCardPointerPressed"
+            PointerReleased="OnCardPointerReleased"
+            PointerCanceled="OnCardPointerCanceled"
+            PointerCaptureLost="OnCardPointerCanceled"
             PointerEntered="OnCardPointerEntered"
             PointerExited="OnCardPointerExited">
 
-            <StackPanel Spacing="9">
+            <StackPanel Spacing="9" IsHitTestVisible="{x:Bind IsNotEditMode}" Opacity="{x:Bind CardContentOpacity}">
                 <Grid ColumnSpacing="10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <Button
-                        Click="OnPowerBadgeClick"
-                        Style="{StaticResource BadgeButtonStyle}"
-                        Width="34"
-                        Height="34"
-                        ToolTipService.ToolTip="{x:Bind PowerTooltip, Mode=OneWay}">
+                    <Grid Width="34" Height="34" VerticalAlignment="Center">
+                        <Button
+                            Click="OnPowerBadgeClick"
+                            Style="{StaticResource BadgeButtonStyle}"
+                            Width="34"
+                            Height="34"
+                            IsHitTestVisible="{x:Bind CanQuickToggle}"
+                            ToolTipService.ToolTip="{x:Bind PowerTooltip, Mode=OneWay}">
+                            <controls:CircleIconBadge
+                                IconName="fan"
+                                BadgeSize="34"
+                                IconSize="18"
+                                BadgeBackground="{x:Bind IconBadgeBackground, Mode=OneWay}"
+                                IconForeground="{x:Bind IconBadgeForeground, Mode=OneWay}" />
+                        </Button>
                         <controls:CircleIconBadge
-                            IconName="fan"
-                            BadgeSize="34"
-                            IconSize="18"
-                            BadgeBackground="{x:Bind IconBadgeBackground, Mode=OneWay}"
-                            IconForeground="{x:Bind IconBadgeForeground, Mode=OneWay}" />
-                    </Button>
+                            Visibility="{x:Bind ViewModel.IsUnavailable, Mode=OneWay}"
+                            IconName="alert"
+                            BadgeSize="14"
+                            IconSize="10"
+                            BadgeBackground="{x:Bind Palette.UnavailableBadgeAccentBackground, Mode=OneWay}"
+                            IconForeground="#FFFFFFFF"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,-2,-2"
+                            IsHitTestVisible="False" />
+                    </Grid>
 
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                         <TextBlock
                             Text="{x:Bind ViewModel.Name, Mode=OneWay}"
-                            Foreground="{x:Bind Palette.PrimaryText, Mode=OneWay}"
+                            Foreground="{x:Bind TitleForeground, Mode=OneWay}"
                             FontSize="13.5"
                             FontWeight="SemiBold"
                             TextTrimming="CharacterEllipsis"
                             MaxLines="1" />
                         <TextBlock
                             Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
-                            Foreground="{x:Bind Palette.SecondaryText, Mode=OneWay}"
+                            Foreground="{x:Bind StatusForeground, Mode=OneWay}"
                             FontSize="11.5" />
                     </StackPanel>
                 </Grid>
 
                 <controls:CapsuleSlider
+                    x:Name="FanSlider"
                     Visibility="{x:Bind ShowSlider, Mode=OneWay}"
                     Minimum="0"
                     Maximum="100"
@@ -67,19 +86,19 @@
         <Button
             Visibility="{x:Bind ViewModel.IsEditMode, Mode=OneWay}"
             Click="OnRemoveClick"
+            Style="{StaticResource BadgeButtonStyle}"
             HorizontalAlignment="Right"
             VerticalAlignment="Top"
             Margin="0,-6,-6,0"
             Width="22"
             Height="22"
-            MinWidth="22"
-            MinHeight="22"
-            Padding="0"
-            CornerRadius="11"
-            Background="{StaticResource DangerRedBrush}"
-            BorderThickness="0"
             ToolTipService.ToolTip="从面板移除">
-            <controls:VectorIcon IconName="minus" Size="10" StrokeThickness="2.6" Foreground="#FFFFFFFF" />
+            <controls:CircleIconBadge
+                IconName="minus"
+                BadgeSize="20"
+                IconSize="12"
+                BadgeBackground="{StaticResource DangerRedBrush}"
+                IconForeground="#FFFFFFFF" />
         </Button>
     </Grid>
 </UserControl>

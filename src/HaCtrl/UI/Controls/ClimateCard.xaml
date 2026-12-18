@@ -14,10 +14,13 @@
             BorderThickness="1"
             Padding="12,11"
             PointerPressed="OnCardPointerPressed"
+            PointerReleased="OnCardPointerReleased"
+            PointerCanceled="OnCardPointerCanceled"
+            PointerCaptureLost="OnCardPointerCanceled"
             PointerEntered="OnCardPointerEntered"
             PointerExited="OnCardPointerExited">
 
-            <StackPanel Spacing="10">
+            <StackPanel Spacing="10" IsHitTestVisible="{x:Bind IsNotEditMode}" Opacity="{x:Bind CardContentOpacity}">
                 <!-- Header: Current temp + Target stepper -->
                 <Grid ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
@@ -27,24 +30,47 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- Semantic climate icon badge -->
-                    <controls:CircleIconBadge
-                        IconName="thermometer"
-                        BadgeSize="34"
-                        IconSize="18"
-                        BadgeBackground="{x:Bind IconBadgeBackground, Mode=OneWay}"
-                        IconForeground="{x:Bind IconBadgeForeground, Mode=OneWay}"
-                        VerticalAlignment="Center" />
+                    <Grid Width="34" Height="34" VerticalAlignment="Center">
+                        <Button
+                            Click="OnPowerBadgeClick"
+                            Style="{StaticResource BadgeButtonStyle}"
+                            Width="34"
+                            Height="34"
+                            IsHitTestVisible="{x:Bind CanQuickToggle}"
+                            ToolTipService.ToolTip="{x:Bind PowerTooltip, Mode=OneWay}">
+                            <controls:CircleIconBadge
+                                IconName="thermometer"
+                                BadgeSize="34"
+                                IconSize="18"
+                                BadgeBackground="{x:Bind IconBadgeBackground, Mode=OneWay}"
+                                IconForeground="{x:Bind IconBadgeForeground, Mode=OneWay}" />
+                        </Button>
+                        <controls:CircleIconBadge
+                            Visibility="{x:Bind ViewModel.IsUnavailable, Mode=OneWay}"
+                            IconName="alert"
+                            BadgeSize="14"
+                            IconSize="10"
+                            BadgeBackground="{x:Bind Palette.UnavailableBadgeAccentBackground, Mode=OneWay}"
+                            IconForeground="#FFFFFFFF"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,-2,-2"
+                            IsHitTestVisible="False" />
+                    </Grid>
 
-                    <!-- Name & Current Temp -->
+                    <!-- Name & Current Temp / Unavailable Status -->
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                         <TextBlock
                             Text="{x:Bind ViewModel.Name, Mode=OneWay}"
-                            Foreground="{x:Bind Palette.SecondaryText, Mode=OneWay}"
+                            Foreground="{x:Bind TitleForeground, Mode=OneWay}"
                             FontSize="12"
                             FontWeight="Medium"
                             TextTrimming="CharacterEllipsis"
                             MaxLines="1" />
-                        <StackPanel Orientation="Horizontal" Spacing="6">
+                        <StackPanel
+                            Orientation="Horizontal"
+                            Spacing="6"
+                            Visibility="{x:Bind ShowOnlineControls, Mode=OneWay}">
                             <TextBlock
                                 Text="{x:Bind ViewModel.CurrentTempText, Mode=OneWay}"
                                 Foreground="{x:Bind Palette.PrimaryText, Mode=OneWay}"
@@ -58,10 +84,21 @@
                                 VerticalAlignment="Bottom"
                                 Margin="0,0,0,3" />
                         </StackPanel>
+                        <TextBlock
+                            Visibility="{x:Bind ViewModel.IsUnavailable, Mode=OneWay}"
+                            Text="{x:Bind ViewModel.StatusText, Mode=OneWay}"
+                            Foreground="{x:Bind Palette.UnavailableAccentText, Mode=OneWay}"
+                            FontSize="12"
+                            FontWeight="SemiBold" />
                     </StackPanel>
 
                     <!-- Target Temp Stepper + Fan Toggle -->
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                    <StackPanel
+                        Grid.Column="2"
+                        Orientation="Horizontal"
+                        Spacing="5"
+                        VerticalAlignment="Center"
+                        Visibility="{x:Bind ShowOnlineControls, Mode=OneWay}">
                         <Button
                             Click="OnFanExpandClick"
                             Visibility="{x:Bind ViewModel.HasFanModes, Mode=OneWay}"
@@ -69,6 +106,8 @@
                             Width="28"
                             Height="28"
                             CornerRadius="14"
+                            BorderBrush="{x:Bind Palette.PillBorderBrush, Mode=OneWay}"
+                            BorderThickness="1"
                             Background="{x:Bind Palette.PillBackground, Mode=OneWay}"
                             ToolTipService.ToolTip="风速档位">
                             <controls:VectorIcon
@@ -83,6 +122,8 @@
                             Width="28"
                             Height="28"
                             CornerRadius="14"
+                            BorderBrush="{x:Bind Palette.PillBorderBrush, Mode=OneWay}"
+                            BorderThickness="1"
                             Background="{x:Bind Palette.PillBackground, Mode=OneWay}"
                             ToolTipService.ToolTip="降低温度">
                             <controls:VectorIcon
@@ -107,6 +148,8 @@
                             Width="28"
                             Height="28"
                             CornerRadius="14"
+                            BorderBrush="{x:Bind Palette.PillBorderBrush, Mode=OneWay}"
+                            BorderThickness="1"
                             Background="{x:Bind Palette.PillBackground, Mode=OneWay}"
                             ToolTipService.ToolTip="升高温度">
                             <controls:VectorIcon
@@ -119,12 +162,12 @@
                 </Grid>
 
                 <!-- HVAC Mode Pills -->
-                <Grid x:Name="ModesGrid" ColumnSpacing="4" />
+                <Grid x:Name="ModesGrid" ColumnSpacing="4" Visibility="{x:Bind ShowOnlineControls, Mode=OneWay}" />
 
                 <!-- Expandable Fan Mode Pills -->
                 <StackPanel
                     x:Name="FanModesPanel"
-                    Visibility="{x:Bind ViewModel.IsClimateFanExpanded, Mode=OneWay}"
+                    Visibility="{x:Bind ShowFanPanel, Mode=OneWay}"
                     Spacing="5">
                     <TextBlock
                         Text="风速档位"
@@ -140,19 +183,19 @@
             x:Name="RemoveButton"
             Visibility="{x:Bind ViewModel.IsEditMode, Mode=OneWay}"
             Click="OnRemoveClick"
+            Style="{StaticResource BadgeButtonStyle}"
             HorizontalAlignment="Right"
             VerticalAlignment="Top"
             Margin="0,-6,-6,0"
             Width="22"
             Height="22"
-            MinWidth="22"
-            MinHeight="22"
-            Padding="0"
-            CornerRadius="11"
-            Background="{StaticResource DangerRedBrush}"
-            BorderThickness="0"
             ToolTipService.ToolTip="从面板移除">
-            <controls:VectorIcon IconName="minus" Size="10" StrokeThickness="2.6" Foreground="#FFFFFFFF" />
+            <controls:CircleIconBadge
+                IconName="minus"
+                BadgeSize="20"
+                IconSize="12"
+                BadgeBackground="{StaticResource DangerRedBrush}"
+                IconForeground="#FFFFFFFF" />
         </Button>
     </Grid>
 </UserControl>

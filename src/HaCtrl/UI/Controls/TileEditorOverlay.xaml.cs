@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using HaCtrl.Core.Models;
 using HaCtrl.Core.Services;
 using HaCtrl.UI.Themes;
@@ -15,6 +16,8 @@ public sealed partial class TileEditorOverlay : UserControl
     public static readonly DependencyProperty ItemProperty = DependencyProperty.Register(
         nameof(Item), typeof(EntityItemViewModel), typeof(TileEditorOverlay), new PropertyMetadata(null, OnItemChanged));
 
+    private bool _paletteSubscribed;
+
     public ThemePalette Palette => ThemePalette.Current;
 
     public IReadOnlyList<AreaRecord> Areas { get; set; } = Array.Empty<AreaRecord>();
@@ -27,8 +30,30 @@ public sealed partial class TileEditorOverlay : UserControl
     public TileEditorOverlay()
     {
         InitializeComponent();
-        Palette.PropertyChanged += (_, _) => Bindings.Update();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!_paletteSubscribed)
+        {
+            Palette.PropertyChanged += OnPalettePropertyChanged;
+            _paletteSubscribed = true;
+        }
+        Bindings.Update();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_paletteSubscribed)
+        {
+            Palette.PropertyChanged -= OnPalettePropertyChanged;
+            _paletteSubscribed = false;
+        }
+    }
+
+    private void OnPalettePropertyChanged(object? sender, PropertyChangedEventArgs e) => Bindings.Update();
 
     public EntityItemViewModel? Item
     {

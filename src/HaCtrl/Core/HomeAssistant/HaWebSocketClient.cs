@@ -12,18 +12,28 @@ public sealed class HaWebSocketClient : IDisposable
     private readonly object _lifecycleLock = new();
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> _pending = new();
+    private readonly INetworkEnvironmentProvider? _networkProvider;
 
     private readonly Dictionary<string, EntityState> _states = new(StringComparer.Ordinal);
     private Dictionary<string, EntityMeta> _meta = new(StringComparer.Ordinal);
     private IReadOnlyList<AreaRecord> _areas = Array.Empty<AreaRecord>();
     private IReadOnlyList<string>? _overview;
 
-    private string _url = string.Empty;
+    private ServerConnectionConfig _config = new();
     private string _token = string.Empty;
     private int _nextId;
     private int _attempt;
     private volatile bool _stopped = true;
+    private volatile bool _disposed;
     private long _lastMessageAt;
+    private long _connectionGeneration;
+
+    private ConnectionRoute _activeRoute = ConnectionRoute.None;
+    private string? _activeUrl;
+    private string? _internalFailedFingerprint;
+    private string? _currentAttemptFingerprint;
+    private bool _internalFailedInCurrentAttempt;
+    private int _authenticatedCurrentSocket;
 
     private ClientWebSocket? _ws;
     private CancellationTokenSource? _connectionCts;
@@ -36,6 +46,17 @@ public sealed class HaWebSocketClient : IDisposable
 
     public ConnectionStatus CurrentStatus { get; private set; } = ConnectionStatus.Disconnected;
     public string? LastError { get; private set; }
+    public ConnectionRoute ActiveRoute { get; private set; } = ConnectionRoute.None;
+    public string? ActiveUrl { get; private set; }
+
+    public HaWebSocketClient(INetworkEnvironmentProvider? networkProvider = null)
+    {
+        _networkProvider = networkProvider;
+        if (_networkProvider is not null)
+        {
+            _networkProvider.NetworkChanged += OnNetworkChanged;
+        }
+    }
 
     public bool IsConnected
     {
@@ -60,17 +81,25 @@ public sealed class HaWebSocketClient : IDisposable
 
     public IReadOnlyList<string>? GetOverview() => _overview;
 
-    public void Configure(string url, string token)
+    public void Configure(ServerConnectionConfig config, string token)
     {
-        _url = (url ?? string.Empty).Trim();
-        _token = token ?? string.Empty;
+        lock (_lifecycleLock)
+        {
+            _config = new ServerConnectionConfig(
+                (config.InternalUrl ?? string.Empty).Trim(),
+                (config.ExternalUrl ?? string.Empty).Trim(),
+                (config.InternalWifiSsid ?? string.Empty).Trim());
+            _token = token ?? string.Empty;
+            _internalFailedFingerprint = null;
+        }
     }
 
     public void Start()
     {
+        if (_disposed) return;
         _stopped = false;
         _attempt = 0;
-        _ = OpenAsync();
+        BeginOpenOnBackground();
     }
 
     public void Stop()
@@ -79,11 +108,17 @@ public sealed class HaWebSocketClient : IDisposable
         CancelReconnect();
         StopHeartbeat();
         Teardown();
-        EmitStatus(ConnectionStatus.Disconnected, null);
+        _activeRoute = ConnectionRoute.None;
+        _activeUrl = null;
+        EmitStatus(ConnectionStatus.Disconnected, null, ConnectionRoute.None, null);
     }
 
-    public void ForceReconnect()
+    public void ForceReconnect(bool resetFailedCache = true)
     {
+        if (_disposed) return;
+        if (resetFailedCache)
+            _internalFailedFingerprint = null;
+
         if (_stopped)
         {
             Start();
@@ -91,8 +126,15 @@ public sealed class HaWebSocketClient : IDisposable
         }
         CancelReconnect();
         _attempt = 0;
+        BeginOpenOnBackground();
+    }
+
+    private void BeginOpenOnBackground()
+    {
+        if (_disposed || _stopped) return;
         Teardown();
-        _ = OpenAsync();
+        long gen = Interlocked.Increment(ref _connectionGeneration);
+        _ = Task.Run(() => OpenAsync(gen));
     }
 
     public void Restart()
@@ -100,6 +142,7 @@ public sealed class HaWebSocketClient : IDisposable
         Stop();
         lock (_lifecycleLock)
         {
+            _internalFailedFingerprint = null;
             _states.Clear();
             _meta = new Dictionary<string, EntityMeta>(StringComparer.Ordinal);
             _areas = Array.Empty<AreaRecord>();
@@ -107,6 +150,47 @@ public sealed class HaWebSocketClient : IDisposable
         }
         Start();
     }
+
+    public void ReevaluateRoute(bool forceReconnectIfDisconnected = true)
+    {
+        ServerConnectionConfig cfg;
+        string token;
+        lock (_lifecycleLock)
+        {
+            cfg = _config;
+            token = _token;
+        }
+
+        if (_disposed || _stopped || !cfg.HasAnyUrl || string.IsNullOrWhiteSpace(token))
+            return;
+
+        var wifi = _networkProvider?.ProbeWifi() ?? WifiProbeResult.Unavailable;
+        var plan = ConnectionRouteResolver.Resolve(cfg, wifi);
+        string fingerprint = _networkProvider?.GetNetworkFingerprint(wifi) ?? "default";
+
+        if (_disposed || _stopped)
+            return;
+
+        if (!IsConnected)
+        {
+            if (forceReconnectIfDisconnected && CurrentStatus != ConnectionStatus.Connecting)
+                ForceReconnect(resetFailedCache: true);
+            return;
+        }
+
+        if (_activeRoute == ConnectionRoute.Internal && !plan.AllowsRoute(ConnectionRoute.Internal))
+        {
+            ForceReconnect(resetFailedCache: true);
+        }
+        else if (_activeRoute == ConnectionRoute.External &&
+                 plan.PrimaryRoute == ConnectionRoute.Internal &&
+                 !string.Equals(_internalFailedFingerprint, fingerprint, StringComparison.Ordinal))
+        {
+            ForceReconnect(resetFailedCache: true);
+        }
+    }
+
+    private void OnNetworkChanged() => ReevaluateRoute(forceReconnectIfDisconnected: true);
 
     public async Task<ServiceResult> CallServiceAsync(ServiceCall call)
     {
@@ -132,84 +216,171 @@ public sealed class HaWebSocketClient : IDisposable
         }
     }
 
-    private async Task OpenAsync()
+    private async Task OpenAsync(long gen)
     {
-        Teardown();
-
-        if (string.IsNullOrWhiteSpace(_url) || string.IsNullOrWhiteSpace(_token))
-        {
-            EmitStatus(ConnectionStatus.Disconnected, "尚未配置 Home Assistant 服务器");
+        if (_disposed || _stopped || gen != Volatile.Read(ref _connectionGeneration))
             return;
-        }
 
-        Uri wsUri;
-        try
-        {
-            wsUri = HaUrlHelper.ToWebSocketUri(_url);
-        }
-        catch (Exception ex)
-        {
-            EmitStatus(ConnectionStatus.Error, $"无法解析服务器地址：{ex.Message}");
-            return;
-        }
-
-        var ws = new ClientWebSocket();
-        var cts = new CancellationTokenSource();
-
+        ServerConnectionConfig cfg;
+        string token;
         lock (_lifecycleLock)
         {
-            _ws = ws;
-            _connectionCts = cts;
+            cfg = _config;
+            token = _token;
         }
 
-        EmitStatus(ConnectionStatus.Connecting, null);
+        if (!cfg.HasAnyUrl || string.IsNullOrWhiteSpace(token))
+        {
+            if (_disposed || _stopped || gen != Volatile.Read(ref _connectionGeneration))
+                return;
+            _activeRoute = ConnectionRoute.None;
+            _activeUrl = null;
+            EmitStatus(ConnectionStatus.Disconnected, "尚未配置 Home Assistant 服务器", ConnectionRoute.None, null);
+            return;
+        }
+
+        var wifi = _networkProvider?.ProbeWifi() ?? WifiProbeResult.Unavailable;
+        var plan = ConnectionRouteResolver.Resolve(cfg, wifi);
+        string fingerprint = _networkProvider?.GetNetworkFingerprint(wifi) ?? "default";
+
+        if (_disposed || _stopped || gen != Volatile.Read(ref _connectionGeneration))
+            return;
+
+        _currentAttemptFingerprint = fingerprint;
+        _internalFailedInCurrentAttempt = false;
+
+        if (plan.Candidates.Count == 0)
+        {
+            _activeRoute = ConnectionRoute.None;
+            _activeUrl = null;
+            EmitStatus(ConnectionStatus.Error, "无法解析服务器地址，请检查配置", ConnectionRoute.None, null);
+            return;
+        }
+
+        var attemptCts = new CancellationTokenSource();
+        lock (_lifecycleLock)
+        {
+            if (_disposed || _stopped || gen != Volatile.Read(ref _connectionGeneration))
+            {
+                attemptCts.Dispose();
+                return;
+            }
+            _connectionCts = attemptCts;
+        }
+
+        bool hadAuthenticatedSession = false;
+        string? lastFailureSummary = null;
 
         try
         {
-            using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
-            connectTimeout.CancelAfter(TimeSpan.FromSeconds(10));
-            await ws.ConnectAsync(wsUri, connectTimeout.Token).ConfigureAwait(false);
-
-            _lastMessageAt = Environment.TickCount64;
-            await ReceiveLoopAsync(ws, cts.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
-        {
-            return;
-        }
-        catch (Exception ex)
-        {
-            if (ReferenceEquals(_ws, ws) && !_stopped)
+            for (int i = 0; i < plan.Candidates.Count; i++)
             {
-                EmitStatus(ConnectionStatus.Error, $"连接失败：{ex.Message}");
+                if (_stopped || attemptCts.IsCancellationRequested || gen != Volatile.Read(ref _connectionGeneration))
+                    break;
+
+                var candidate = plan.Candidates[i];
+                var ws = new ClientWebSocket();
+
+                lock (_lifecycleLock)
+                {
+                    if (_stopped || attemptCts.IsCancellationRequested || gen != Volatile.Read(ref _connectionGeneration))
+                    {
+                        ws.Dispose();
+                        break;
+                    }
+                    _ws = ws;
+                    _activeRoute = candidate.Route;
+                    _activeUrl = candidate.Url;
+                    Interlocked.Exchange(ref _authenticatedCurrentSocket, 0);
+                }
+
+                string? connectingHint = i > 0 ? "内网不可达，正在尝试外网…" : null;
+                EmitStatus(ConnectionStatus.Connecting, connectingHint, candidate.Route, candidate.Url);
+
+                try
+                {
+                    using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(attemptCts.Token);
+                    connectTimeout.CancelAfter(candidate.ConnectTimeout);
+                    await ws.ConnectAsync(candidate.WebSocketUri, connectTimeout.Token).ConfigureAwait(false);
+
+                    _lastMessageAt = Environment.TickCount64;
+                    await ReceiveLoopAsync(ws, attemptCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (attemptCts.IsCancellationRequested || _stopped)
+                {
+                    // Canceled by Stop / ForceReconnect / auth_invalid.
+                }
+                catch (OperationCanceledException)
+                {
+                    lastFailureSummary = candidate.Route == ConnectionRoute.Internal
+                        ? "内网连接超时"
+                        : "外网连接超时";
+                    if (candidate.Route == ConnectionRoute.Internal)
+                        _internalFailedInCurrentAttempt = true;
+                }
+                catch (Exception ex)
+                {
+                    lastFailureSummary = candidate.Route == ConnectionRoute.Internal
+                        ? $"内网连接失败：{ex.Message}"
+                        : $"外网连接失败：{ex.Message}";
+                    if (candidate.Route == ConnectionRoute.Internal)
+                        _internalFailedInCurrentAttempt = true;
+                }
+                finally
+                {
+                    bool isCurrent;
+                    lock (_lifecycleLock)
+                    {
+                        isCurrent = ReferenceEquals(_ws, ws);
+                        if (isCurrent)
+                            _ws = null;
+                    }
+
+                    if (isCurrent)
+                    {
+                        StopHeartbeat();
+                        RejectAllPending(new IOException("连接已断开"));
+                    }
+
+                    try { ws.Dispose(); } catch { /* ignore */ }
+                }
+
+                if (Volatile.Read(ref _authenticatedCurrentSocket) == 1)
+                {
+                    hadAuthenticatedSession = true;
+                    break;
+                }
+
+                if (_stopped || attemptCts.IsCancellationRequested || gen != Volatile.Read(ref _connectionGeneration))
+                    break;
+
+                if (candidate.Route == ConnectionRoute.Internal)
+                    _internalFailedInCurrentAttempt = true;
             }
         }
         finally
         {
-            bool isCurrent;
             lock (_lifecycleLock)
             {
-                isCurrent = ReferenceEquals(_ws, ws);
-                if (isCurrent)
-                {
-                    _ws = null;
+                if (ReferenceEquals(_connectionCts, attemptCts))
                     _connectionCts = null;
-                }
             }
+            attemptCts.Dispose();
 
-            if (isCurrent)
+            if (gen == Volatile.Read(ref _connectionGeneration) && !_stopped)
             {
-                StopHeartbeat();
-                RejectAllPending(new IOException("连接已断开"));
-                if (!_stopped)
+                _activeRoute = ConnectionRoute.None;
+                _activeUrl = null;
+                if (hadAuthenticatedSession)
                 {
-                    EmitStatus(ConnectionStatus.Disconnected, "与服务器的连接已断开，正在重试…");
-                    ScheduleReconnect();
+                    EmitStatus(ConnectionStatus.Disconnected, "与服务器的连接已断开，正在重试…", ConnectionRoute.None, null);
                 }
+                else
+                {
+                    EmitStatus(ConnectionStatus.Error, lastFailureSummary ?? "连接失败，正在重试…", ConnectionRoute.None, null);
+                }
+                ScheduleReconnect();
             }
-
-            try { ws.Dispose(); } catch { /* ignore */ }
-            cts.Dispose();
         }
     }
 
@@ -238,6 +409,11 @@ public sealed class HaWebSocketClient : IDisposable
                 continue;
 
             string raw = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+            if (ms.Capacity > 256 * 1024)
+            {
+                ms.SetLength(0);
+                ms.Capacity = 16 * 1024;
+            }
             HandleMessage(raw);
         }
     }
@@ -266,18 +442,27 @@ public sealed class HaWebSocketClient : IDisposable
             switch (type)
             {
                 case "auth_required":
-                    _ = SendRawAsync(new { type = "auth", access_token = _token });
+                    string token;
+                    lock (_lifecycleLock) { token = _token; }
+                    _ = SendRawAsync(new { type = "auth", access_token = token });
                     break;
 
                 case "auth_invalid":
                     _stopped = true;
-                    EmitStatus(ConnectionStatus.Error, "认证失败：访问令牌无效或已过期");
+                    _activeRoute = ConnectionRoute.None;
+                    _activeUrl = null;
+                    EmitStatus(ConnectionStatus.Error, "认证失败：访问令牌无效或已过期", ConnectionRoute.None, null);
                     StopHeartbeat();
                     Teardown();
                     break;
 
                 case "auth_ok":
                     _attempt = 0;
+                    Interlocked.Exchange(ref _authenticatedCurrentSocket, 1);
+                    if (_activeRoute == ConnectionRoute.Internal)
+                        _internalFailedFingerprint = null;
+                    else if (_activeRoute == ConnectionRoute.External && _internalFailedInCurrentAttempt)
+                        _internalFailedFingerprint = _currentAttemptFingerprint;
                     StartHeartbeat();
                     _ = OnAuthenticatedAsync();
                     break;
@@ -330,11 +515,11 @@ public sealed class HaWebSocketClient : IDisposable
             }
 
             Ready?.Invoke(new HaReadyPayload(areas, states, meta, overview));
-            EmitStatus(ConnectionStatus.Connected, null);
+            EmitStatus(ConnectionStatus.Connected, null, _activeRoute, _activeUrl);
         }
         catch (Exception ex)
         {
-            EmitStatus(ConnectionStatus.Error, $"读取实体失败：{ex.Message}");
+            EmitStatus(ConnectionStatus.Error, $"读取实体失败：{ex.Message}", _activeRoute, _activeUrl);
             if (!_stopped)
                 ScheduleReconnect();
         }
@@ -365,6 +550,7 @@ public sealed class HaWebSocketClient : IDisposable
 
         string? entityId = idProp.GetString();
         if (string.IsNullOrEmpty(entityId)) return;
+        if (!Domains.IsSupportedDomain(Domains.DomainOf(entityId))) return;
 
         if (data.TryGetProperty("new_state", out var newStateEl) && newStateEl.ValueKind == JsonValueKind.Object)
         {
@@ -497,12 +683,24 @@ public sealed class HaWebSocketClient : IDisposable
             if (!IsConnected) return;
             if (Environment.TickCount64 - _lastMessageAt > 40_000)
             {
-                ForceReconnect();
+                ForceReconnect(resetFailedCache: false);
                 return;
             }
             int pingId = Interlocked.Increment(ref _nextId);
-            _ = SendRawAsync(new { id = pingId, type = "ping" });
+            _ = SendPingSafeAsync(pingId);
         }, null, TimeSpan.FromSeconds(12), TimeSpan.FromSeconds(12));
+    }
+
+    private async Task SendPingSafeAsync(int pingId)
+    {
+        try
+        {
+            await SendRawAsync(new { id = pingId, type = "ping" }).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Ignore send races during disconnect; heartbeat/receive loop handles reconnect.
+        }
     }
 
     private void StopHeartbeat()
@@ -526,10 +724,19 @@ public sealed class HaWebSocketClient : IDisposable
             try
             {
                 await Task.Delay(delayMs, cts.Token).ConfigureAwait(false);
-                if (!cts.IsCancellationRequested && !_stopped)
-                    await OpenAsync().ConfigureAwait(false);
+                if (!cts.IsCancellationRequested && !_stopped && !_disposed)
+                {
+                    Teardown();
+                    long gen = Interlocked.Increment(ref _connectionGeneration);
+                    await OpenAsync(gen).ConfigureAwait(false);
+                }
             }
             catch (OperationCanceledException) { /* canceled */ }
+            finally
+            {
+                if (Interlocked.CompareExchange(ref _reconnectCts, null, cts) == cts)
+                    cts.Dispose();
+            }
         });
     }
 
@@ -545,6 +752,7 @@ public sealed class HaWebSocketClient : IDisposable
 
     private void Teardown()
     {
+        Interlocked.Increment(ref _connectionGeneration);
         ClientWebSocket? ws;
         CancellationTokenSource? cts;
         lock (_lifecycleLock)
@@ -568,11 +776,17 @@ public sealed class HaWebSocketClient : IDisposable
         }
     }
 
-    private void EmitStatus(ConnectionStatus status, string? error)
+    private void EmitStatus(
+        ConnectionStatus status,
+        string? error,
+        ConnectionRoute activeRoute = ConnectionRoute.None,
+        string? activeUrl = null)
     {
         CurrentStatus = status;
         LastError = error;
-        StatusChanged?.Invoke(new StatusPayload(status, error));
+        ActiveRoute = activeRoute;
+        ActiveUrl = activeUrl;
+        StatusChanged?.Invoke(new StatusPayload(status, error, activeRoute, activeUrl));
     }
 
     private static List<EntityState> ParseStates(JsonElement element)
@@ -680,6 +894,9 @@ public sealed class HaWebSocketClient : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
+        if (_networkProvider is not null)
+            _networkProvider.NetworkChanged -= OnNetworkChanged;
         Stop();
         _sendLock.Dispose();
     }

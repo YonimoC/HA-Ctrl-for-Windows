@@ -21,6 +21,8 @@ public sealed class HollowDropShadowHelper : IDisposable
     private readonly ShapeVisual _maskShapeVisual;
     private readonly CompositionRoundedRectangleGeometry _maskGeometry;
     private readonly CompositionVisualSurface _maskSurface;
+    private CompositionPathGeometry? _clipPathGeometry;
+    private bool _hasGeometry;
 
     private double _outerW = 424;
     private double _outerH = 460;
@@ -51,9 +53,9 @@ public sealed class HollowDropShadowHelper : IDisposable
 
         _dropShadow = _compositor.CreateDropShadow();
         _dropShadow.Color = Colors.Black;
-        _dropShadow.BlurRadius = 15f;
-        _dropShadow.Offset = new Vector3(0f, 3f, 0f);
-        _dropShadow.Opacity = 0.36f;
+        _dropShadow.BlurRadius = 18f;
+        _dropShadow.Offset = new Vector3(0f, 4f, 0f);
+        _dropShadow.Opacity = 0.34f;
         _dropShadow.Mask = maskBrush;
 
         _shadowVisual.Shadow = _dropShadow;
@@ -64,15 +66,30 @@ public sealed class HollowDropShadowHelper : IDisposable
 
     public void UpdateTheme(bool isDark)
     {
-        _dropShadow.Opacity = isDark ? 0.36f : 0.14f;
+        _dropShadow.Opacity = isDark ? 0.34f : 0.18f;
     }
 
     public void UpdateGeometry(double outerWidthDip, double outerHeightDip, double marginDip, double cornerRadiusDip)
     {
-        _outerW = Math.Max(1, outerWidthDip);
-        _outerH = Math.Max(1, outerHeightDip);
-        _margin = Math.Max(0, marginDip);
-        _radius = Math.Max(0, cornerRadiusDip);
+        double nextW = Math.Max(1, outerWidthDip);
+        double nextH = Math.Max(1, outerHeightDip);
+        double nextM = Math.Max(0, marginDip);
+        double nextR = Math.Max(0, cornerRadiusDip);
+
+        if (_hasGeometry &&
+            Math.Abs(_outerW - nextW) < 0.01 &&
+            Math.Abs(_outerH - nextH) < 0.01 &&
+            Math.Abs(_margin - nextM) < 0.01 &&
+            Math.Abs(_radius - nextR) < 0.01)
+        {
+            return;
+        }
+
+        _outerW = nextW;
+        _outerH = nextH;
+        _margin = nextM;
+        _radius = nextR;
+        _hasGeometry = true;
 
         float w = (float)_outerW;
         float h = (float)_outerH;
@@ -99,14 +116,19 @@ public sealed class HollowDropShadowHelper : IDisposable
         var clip = _compositor.CreateGeometricClip(pathGeo);
 
         var oldClip = _shadowVisual.Clip;
+        var oldPathGeo = _clipPathGeometry;
+        _clipPathGeometry = pathGeo;
         _shadowVisual.Clip = clip;
         oldClip?.Dispose();
+        oldPathGeo?.Dispose();
     }
 
     public void Dispose()
     {
         ElementCompositionPreview.SetElementChildVisual(_hostElement, null);
         _shadowVisual.Clip?.Dispose();
+        _clipPathGeometry?.Dispose();
+        _clipPathGeometry = null;
         _dropShadow.Dispose();
         _maskSurface.Dispose();
         _maskShapeVisual.Dispose();

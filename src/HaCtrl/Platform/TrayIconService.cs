@@ -21,6 +21,8 @@ public sealed class TrayIconService : IDisposable
     private bool _added;
     private bool _disposed;
     private long _menuOpenedAt;
+    private bool? _lastLightTaskbar;
+    private uint _lastIconDpi;
 
     public event Action? OpenRequested;
     public event Action? LeftClickRequested;
@@ -53,7 +55,15 @@ public sealed class TrayIconService : IDisposable
     public void RefreshThemeIcon()
     {
         if (_disposed) return;
-        ReloadIcon();
+
+        bool isLight = IsSystemLightTaskbar();
+        uint dpi = NativeMethods.GetDpiForWindow(_hwnd);
+        if (dpi == 0) dpi = 96;
+
+        if (_iconHandle != IntPtr.Zero && _lastLightTaskbar == isLight && _lastIconDpi == dpi)
+            return;
+
+        ReloadIcon(isLight, dpi);
         if (_added)
         {
             var data = CreateNotifyIconData(NativeMethods.NIF_ICON);
@@ -95,7 +105,7 @@ public sealed class TrayIconService : IDisposable
         };
     }
 
-    private void ReloadIcon()
+    private void ReloadIcon(bool? lightOverride = null, uint? dpiOverride = null)
     {
         if (_iconHandle != IntPtr.Zero)
         {
@@ -103,15 +113,17 @@ public sealed class TrayIconService : IDisposable
             _iconHandle = IntPtr.Zero;
         }
 
-        string iconFile = IsSystemLightTaskbar() ? "tray-dark.ico" : "tray-light.ico";
+        bool isLight = lightOverride ?? IsSystemLightTaskbar();
+        uint dpi = dpiOverride ?? NativeMethods.GetDpiForWindow(_hwnd);
+        if (dpi == 0) dpi = 96;
+
+        string iconFile = isLight ? "tray-dark.ico" : "tray-light.ico";
         string path = Path.Combine(AppContext.BaseDirectory, "Assets", iconFile);
         if (!File.Exists(path))
             path = Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico");
 
         if (File.Exists(path))
         {
-            uint dpi = NativeMethods.GetDpiForWindow(_hwnd);
-            if (dpi == 0) dpi = 96;
             int cx = NativeMethods.GetSystemMetricsForDpi(NativeMethods.SM_CXICON, dpi);
             int cy = NativeMethods.GetSystemMetricsForDpi(NativeMethods.SM_CYICON, dpi);
 
@@ -137,6 +149,9 @@ public sealed class TrayIconService : IDisposable
                     NativeMethods.LR_LOADFROMFILE | NativeMethods.LR_DEFAULTSIZE);
             }
         }
+
+        _lastLightTaskbar = isLight;
+        _lastIconDpi = dpi;
     }
 
     private static bool IsSystemLightTaskbar()

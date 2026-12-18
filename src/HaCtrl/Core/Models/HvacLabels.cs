@@ -39,9 +39,32 @@ public static class HvacLabels
         ["diffuse"] = "柔风"
     };
 
+    public static readonly IReadOnlyDictionary<string, string> PresetModes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["auto"] = "自动",
+        ["silent"] = "静音",
+        ["sleep"] = "睡眠",
+        ["favorite"] = "最爱",
+        ["fan"] = "送风",
+        ["normal"] = "标准",
+        ["nature"] = "自然风",
+        ["natural"] = "自然风",
+        ["turbo"] = "强劲",
+        ["strong"] = "强劲",
+        ["low"] = "低速",
+        ["medium"] = "中速",
+        ["middle"] = "中速",
+        ["high"] = "高速",
+        ["smart"] = "智能",
+        ["manual"] = "手动"
+    };
+
     public static string TranslateMode(string mode) =>
         Modes.TryGetValue(mode, out var label) ? label : mode;
 
     public static string TranslateFanMode(string fanMode) =>
         FanModes.TryGetValue(fanMode, out var label) ? label : fanMode;
+
+    public static string TranslatePresetMode(string mode) =>
+        PresetModes.TryGetValue(mode, out var label) ? label : mode;
 }

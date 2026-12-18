@@ -24,11 +24,9 @@ public partial class EntityItemViewModel : ObservableObject
     private CancellationTokenSource? _pendingKelvinReset;
     private CancellationTokenSource? _triggerFlashCts;
 
-    [ObservableProperty]
-    public partial EntityMeta Meta { get; set; }
+    public EntityMeta Meta { get; private set; }
 
-    [ObservableProperty]
-    public partial EntityState State { get; set; }
+    public EntityState State { get; private set; }
 
     [ObservableProperty]
     public partial bool IsEditMode { get; set; }
@@ -66,26 +64,74 @@ public partial class EntityItemViewModel : ObservableObject
     public string Name => Meta.Name;
     public string? DeviceClass => State.GetString("device_class");
 
-    public EntityControlKind ControlKind
+    public EntityControlKind ControlKind => ResolveControlKind(Domain, State);
+
+    internal static EntityControlKind ResolveControlKind(string domain, EntityState state) => domain switch
+    {
+        "climate" => EntityControlKind.Climate,
+        "light" => (ComputeSupportsBrightness(domain, state) || ComputeSupportsColorTemp(domain, state))
+            ? EntityControlKind.DimmableLight
+            : EntityControlKind.CompactTile,
+        "cover" => state.GetDouble("current_position").HasValue
+            ? EntityControlKind.PositionCover
+            : EntityControlKind.SimpleCover,
+        "fan" => state.GetDouble("percentage").HasValue
+            ? EntityControlKind.SpeedFan
+            : EntityControlKind.CompactTile,
+        "sensor" or "binary_sensor" => EntityControlKind.Sensor,
+        _ => EntityControlKind.CompactTile
+    };
+
+    private static bool ComputeSupportsBrightness(string domain, EntityState state)
+    {
+        if (domain != "light") return false;
+        if (state.GetDouble("brightness").HasValue) return true;
+        var modes = state.GetStringArray("supported_color_modes");
+        return modes.Count == 0 || modes.Any(m => m != "onoff");
+    }
+
+    private static bool ComputeSupportsColorTemp(string domain, EntityState state)
+    {
+        if (domain != "light") return false;
+        if (state.GetDouble("color_temp_kelvin").HasValue ||
+            state.GetDouble("color_temp").HasValue ||
+            state.GetDouble("min_color_temp_kelvin").HasValue)
+        {
+            return true;
+        }
+        return state.GetStringArray("supported_color_modes").Contains("color_temp");
+    }
+
+    public bool IsUnavailable => Domain == "scene" ? State.State == "unavailable" : State.State is "unavailable" or "unknown";
+    public bool IsUnknown => Domain != "scene" && State.State == "unknown";
+    public string UnavailableLabel => IsUnknown ? "未知" : "不可用";
+    public bool IsControllable => Domain is not ("sensor" or "binary_sensor");
+    public bool IsInteractive => !IsEditMode && !IsUnavailable;
+    public bool CanQuickToggle => IsControllable && !IsEditMode && !IsUnavailable;
+    public bool HasCoverPosition => State.GetDouble("current_position").HasValue;
+    public bool HasFanPercentage => State.GetDouble("percentage").HasValue;
+    public IReadOnlyList<string> AvailableFanPresetModes => State.GetStringArray("preset_modes");
+    public string? CurrentFanPresetMode => State.GetString("preset_mode");
+    public bool HasFanPresetModes => AvailableFanPresetModes.Count > 0;
+
+    public string? LastUpdatedDisplay
     {
         get
         {
-            return Domain switch
-            {
-                "climate" => EntityControlKind.Climate,
-                "light" => (SupportsBrightness || SupportsColorTemp)
-                    ? EntityControlKind.DimmableLight
-                    : EntityControlKind.CompactTile,
-                "cover" => State.GetDouble("current_position").HasValue
-                    ? EntityControlKind.PositionCover
-                    : EntityControlKind.SimpleCover,
-                "fan" => State.GetDouble("percentage").HasValue
-                    ? EntityControlKind.SpeedFan
-                    : EntityControlKind.CompactTile,
-                "sensor" or "binary_sensor" => EntityControlKind.Sensor,
-                _ => EntityControlKind.CompactTile
-            };
+            string? raw = State.LastUpdated ?? State.LastChanged;
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            if (!DateTimeOffset.TryParse(raw, out var dto)) return null;
+            var local = dto.ToLocalTime();
+            return local.Date == DateTimeOffset.Now.Date
+                ? $"今天 {local:HH:mm}"
+                : $"{local:MM-dd HH:mm}";
         }
+    }
+
+    partial void OnIsEditModeChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsInteractive));
+        OnPropertyChanged(nameof(CanQuickToggle));
     }
 
     public bool IsOn
@@ -101,31 +147,9 @@ public partial class EntityItemViewModel : ObservableObject
         }
     }
 
-    public bool SupportsBrightness
-    {
-        get
-        {
-            if (Domain != "light") return false;
-            if (State.GetDouble("brightness").HasValue) return true;
-            var modes = State.GetStringArray("supported_color_modes");
-            return modes.Count == 0 || modes.Any(m => m != "onoff");
-        }
-    }
+    public bool SupportsBrightness => ComputeSupportsBrightness(Domain, State);
 
-    public bool SupportsColorTemp
-    {
-        get
-        {
-            if (Domain != "light") return false;
-            if (State.GetDouble("color_temp_kelvin").HasValue ||
-                State.GetDouble("color_temp").HasValue ||
-                State.GetDouble("min_color_temp_kelvin").HasValue)
-            {
-                return true;
-            }
-            return State.GetStringArray("supported_color_modes").Contains("color_temp");
-        }
-    }
+    public bool SupportsColorTemp => ComputeSupportsColorTemp(Domain, State);
 
     public double MinKelvin
     {
@@ -221,6 +245,7 @@ public partial class EntityItemViewModel : ObservableObject
     {
         get
         {
+            if (IsUnavailable) return UnavailableLabel;
             return Domain switch
             {
                 "light" => !IsOn
@@ -249,6 +274,7 @@ public partial class EntityItemViewModel : ObservableObject
 
     private string FormatClimateStatus()
     {
+        if (IsUnavailable) return UnavailableLabel;
         if (State.State == "off") return "关闭";
         string mode = HvacLabels.TranslateMode(State.State);
         double? val = CurrentTemperature ?? TargetTemperature;
@@ -261,6 +287,7 @@ public partial class EntityItemViewModel : ObservableObject
 
     public void UpdateMeta(EntityMeta meta)
     {
+        if (Meta == meta) return;
         Meta = meta;
         OnPropertyChanged(nameof(Name));
     }
@@ -287,27 +314,7 @@ public partial class EntityItemViewModel : ObservableObject
             _pendingFanPct = null;
 
         State = next;
-        RaiseAllStateProperties();
-    }
-
-    private void RaiseAllStateProperties()
-    {
-        OnPropertyChanged(nameof(IsOn));
-        OnPropertyChanged(nameof(BrightnessPct));
-        OnPropertyChanged(nameof(ColorTempKelvin));
-        OnPropertyChanged(nameof(CurrentTemperature));
-        OnPropertyChanged(nameof(CurrentTempText));
-        OnPropertyChanged(nameof(TargetTemperature));
-        OnPropertyChanged(nameof(TargetTempText));
-        OnPropertyChanged(nameof(CurrentHvacMode));
-        OnPropertyChanged(nameof(AvailableHvacModes));
-        OnPropertyChanged(nameof(AvailableFanModes));
-        OnPropertyChanged(nameof(CurrentFanMode));
-        OnPropertyChanged(nameof(HasFanModes));
-        OnPropertyChanged(nameof(CoverPosition));
-        OnPropertyChanged(nameof(FanPercentage));
-        OnPropertyChanged(nameof(StatusText));
-        OnPropertyChanged(nameof(SensorDisplayText));
+        OnPropertyChanged(string.Empty);
     }
 
     public void ToggleLightMode()
@@ -325,10 +332,14 @@ public partial class EntityItemViewModel : ObservableObject
 
     public void ActivateQuickAction()
     {
+        if (IsUnavailable) return;
         switch (Domain)
         {
             case "light":
                 _ = _callService(new ServiceCall("light", IsOn ? "turn_off" : "turn_on", EntityId));
+                break;
+            case "climate":
+                _ = _callService(new ServiceCall("climate", IsOn ? "turn_off" : "turn_on", EntityId));
                 break;
             case "cover":
                 _ = _callService(new ServiceCall("cover", IsOn ? "close_cover" : "open_cover", EntityId));
@@ -338,6 +349,9 @@ public partial class EntityItemViewModel : ObservableObject
                 TriggerFlashFeedback();
                 _ = _callService(new ServiceCall(Domain, "turn_on", EntityId));
                 break;
+            case "sensor":
+            case "binary_sensor":
+                break;
             default:
                 _ = _callService(new ServiceCall(Domain, "toggle", EntityId));
                 break;
@@ -346,6 +360,7 @@ public partial class EntityItemViewModel : ObservableObject
 
     public void ScrubLightBrightness(double pct)
     {
+        if (IsUnavailable) return;
         double clamped = Math.Clamp(Math.Round(pct), 1, 100);
         _pendingBrightnessPct = clamped;
         OnPropertyChanged(nameof(BrightnessPct));
@@ -372,6 +387,7 @@ public partial class EntityItemViewModel : ObservableObject
 
     public void ScrubLightKelvin(double kelvin)
     {
+        if (IsUnavailable) return;
         double clamped = Math.Clamp(Math.Round(kelvin / 50.0) * 50.0, MinKelvin, MaxKelvin);
         _pendingKelvin = clamped;
         OnPropertyChanged(nameof(ColorTempKelvin));
@@ -398,6 +414,7 @@ public partial class EntityItemViewModel : ObservableObject
 
     public void AdjustClimateTarget(double deltaSign)
     {
+        if (IsUnavailable) return;
         double? baseTemp = TargetTemperature;
         if (!baseTemp.HasValue) return;
         double step = ClimateStep;
@@ -413,8 +430,27 @@ public partial class EntityItemViewModel : ObservableObject
             new Dictionary<string, object?> { ["temperature"] = next }));
     }
 
+    public void SetClimateTargetTemperature(double target)
+    {
+        if (IsUnavailable) return;
+        double step = ClimateStep > 0 ? ClimateStep : 0.5;
+        double snapped = ClimateMinTemp + Math.Round((target - ClimateMinTemp) / step) * step;
+        double next = Math.Clamp(Math.Round(snapped * 10.0) / 10.0, ClimateMinTemp, ClimateMaxTemp);
+        _pendingTargetTemp = next;
+        OnPropertyChanged(nameof(TargetTemperature));
+        OnPropertyChanged(nameof(TargetTempText));
+
+        _debouncer.Debounce($"{EntityId}:climate_temp", 120, () =>
+            _callService(new ServiceCall(
+                "climate",
+                "set_temperature",
+                EntityId,
+                new Dictionary<string, object?> { ["temperature"] = next })));
+    }
+
     public void SetHvacMode(string mode)
     {
+        if (IsUnavailable) return;
         _ = _callService(new ServiceCall(
             "climate",
             "set_hvac_mode",
@@ -424,6 +460,7 @@ public partial class EntityItemViewModel : ObservableObject
 
     public void SetFanMode(string fanMode)
     {
+        if (IsUnavailable) return;
         _ = _callService(new ServiceCall(
             "climate",
             "set_fan_mode",
@@ -433,6 +470,7 @@ public partial class EntityItemViewModel : ObservableObject
 
     public void ScrubCoverPosition(double position)
     {
+        if (IsUnavailable) return;
         double clamped = Math.Clamp(Math.Round(position), 0, 100);
         _pendingCoverPos = clamped;
         OnPropertyChanged(nameof(CoverPosition));
@@ -448,11 +486,13 @@ public partial class EntityItemViewModel : ObservableObject
 
     public void CallCoverCommand(string service)
     {
+        if (IsUnavailable) return;
         _ = _callService(new ServiceCall("cover", service, EntityId));
     }
 
     public void ScrubFanPercentage(double percentage)
     {
+        if (IsUnavailable) return;
         double clamped = Math.Clamp(Math.Round(percentage), 0, 100);
         _pendingFanPct = clamped;
         OnPropertyChanged(nameof(FanPercentage));
@@ -464,6 +504,16 @@ public partial class EntityItemViewModel : ObservableObject
                 "set_percentage",
                 EntityId,
                 new Dictionary<string, object?> { ["percentage"] = (int)clamped })));
+    }
+
+    public void SetFanPresetMode(string mode)
+    {
+        if (IsUnavailable) return;
+        _ = _callService(new ServiceCall(
+            "fan",
+            "set_preset_mode",
+            EntityId,
+            new Dictionary<string, object?> { ["preset_mode"] = mode }));
     }
 
     private void TriggerFlashFeedback()

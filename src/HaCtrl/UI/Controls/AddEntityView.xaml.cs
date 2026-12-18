@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using HaCtrl.UI.Themes;
 using HaCtrl.ViewModels;
 using Microsoft.UI.Xaml;
@@ -15,20 +16,41 @@ public sealed partial class AddEntityView : UserControl
     private static readonly SolidColorBrush GreenBrush = new(Color.FromArgb(0xFF, 0x30, 0xD1, 0x58));
     private static readonly SolidColorBrush WhiteBrush = new(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF));
 
+    private bool _paletteSubscribed;
+
     public ThemePalette Palette => ThemePalette.Current;
 
     public AddEntityView()
     {
         InitializeComponent();
-        Palette.PropertyChanged += (_, _) =>
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!_paletteSubscribed)
         {
-            Bindings.Update();
-            RebuildCandidates();
-        };
-        Loaded += (_, _) =>
+            Palette.PropertyChanged += OnPalettePropertyChanged;
+            _paletteSubscribed = true;
+        }
+        Bindings.Update();
+        SearchTextBox.Focus(FocusState.Programmatic);
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_paletteSubscribed)
         {
-            SearchTextBox.Focus(FocusState.Programmatic);
-        };
+            Palette.PropertyChanged -= OnPalettePropertyChanged;
+            _paletteSubscribed = false;
+        }
+    }
+
+    private void OnPalettePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Bindings.Update();
+        RebuildCandidates();
     }
 
     public AddEntityViewModel? ViewModel
@@ -93,8 +115,12 @@ public sealed partial class AddEntityView : UserControl
                 IconName = item.JustAdded ? "check" : VectorIcon.IconNameForDomain(item.Domain, item.DeviceClass),
                 BadgeSize = 30,
                 IconSize = 16,
-                BadgeBackground = item.JustAdded ? GreenBrush : Palette.BadgeOffBackground,
-                IconForeground = item.JustAdded ? WhiteBrush : Palette.BadgeOffForeground,
+                BadgeBackground = item.JustAdded
+                    ? GreenBrush
+                    : (item.IsUnavailable ? Palette.BadgeUnavailableBackground : Palette.BadgeOffBackground),
+                IconForeground = item.JustAdded
+                    ? WhiteBrush
+                    : (item.IsUnavailable ? Palette.BadgeUnavailableForeground : Palette.BadgeOffForeground),
                 VerticalAlignment = VerticalAlignment.Center
             };
             Grid.SetColumn(badge, 0);
@@ -104,7 +130,7 @@ public sealed partial class AddEntityView : UserControl
             textStack.Children.Add(new TextBlock
             {
                 Text = item.Name,
-                Foreground = Palette.PrimaryText,
+                Foreground = item.IsUnavailable ? Palette.SecondaryText : Palette.PrimaryText,
                 FontSize = 13,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 TextTrimming = TextTrimming.CharacterEllipsis
@@ -119,21 +145,44 @@ public sealed partial class AddEntityView : UserControl
             Grid.SetColumn(textStack, 1);
             row.Children.Add(textStack);
 
-            var areaPill = new Border
+            var pills = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            if (item.IsUnavailable)
+            {
+                pills.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Background = Palette.UnavailableBannerBackground,
+                    BorderBrush = Palette.TileUnavailableBorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Child = new TextBlock
+                    {
+                        Text = "不可用",
+                        Foreground = Palette.UnavailableAccentText,
+                        FontSize = 10.5,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
+                    }
+                });
+            }
+            pills.Children.Add(new Border
             {
                 CornerRadius = new CornerRadius(8),
                 Background = Palette.PillBackground,
                 Padding = new Thickness(7, 3, 7, 3),
-                VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
                     Text = item.AreaLabel,
                     Foreground = Palette.SecondaryText,
                     FontSize = 11
                 }
-            };
-            Grid.SetColumn(areaPill, 2);
-            row.Children.Add(areaPill);
+            });
+            Grid.SetColumn(pills, 2);
+            row.Children.Add(pills);
 
             btn.Content = row;
             string entityId = item.EntityId;

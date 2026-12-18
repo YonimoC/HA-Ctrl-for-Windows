@@ -10,6 +10,13 @@ public enum ConnectionStatus
     Error
 }
 
+public enum ConnectionRoute
+{
+    None,
+    Internal,
+    External
+}
+
 public sealed record AreaRecord(string AreaId, string Name);
 
 public sealed record EntityMeta(
@@ -82,4 +89,8 @@ public sealed record StateUpdatePayload(
     IReadOnlyList<EntityState> Updates,
     IReadOnlyList<string> Removed);
 
-public sealed record StatusPayload(ConnectionStatus Status, string? Error);
+public sealed record StatusPayload(
+    ConnectionStatus Status,
+    string? Error,
+    ConnectionRoute ActiveRoute = ConnectionRoute.None,
+    string? ActiveUrl = null);

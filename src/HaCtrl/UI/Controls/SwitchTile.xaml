@@ -7,6 +7,7 @@
 
     <Grid>
         <Border
+            x:Name="CardBorder"
             CornerRadius="{x:Bind Palette.TileCornerRadius, Mode=OneWay}"
             Background="{x:Bind CardBackground}"
             BorderBrush="{x:Bind CardBorderBrush}"
@@ -14,27 +15,50 @@
             Padding="10,9"
             MinHeight="56"
             PointerPressed="OnTilePointerPressed"
+            PointerReleased="OnTilePointerReleased"
+            PointerCanceled="OnTilePointerCanceled"
+            PointerCaptureLost="OnTilePointerCanceled"
             PointerEntered="OnTilePointerEntered"
             PointerExited="OnTilePointerExited">
 
-            <Grid ColumnSpacing="9">
+            <Grid ColumnSpacing="9" IsHitTestVisible="{x:Bind IsNotEditMode}" Opacity="{x:Bind CardContentOpacity}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <controls:CircleIconBadge
-                    IconName="{x:Bind TileIconName, Mode=OneWay}"
-                    BadgeSize="32"
-                    IconSize="18"
-                    BadgeBackground="{x:Bind IconBadgeBackground, Mode=OneWay}"
-                    IconForeground="{x:Bind IconBadgeForeground, Mode=OneWay}"
-                    VerticalAlignment="Center" />
+                <Grid Width="32" Height="32" VerticalAlignment="Center">
+                    <Button
+                        Click="OnPowerBadgeClick"
+                        Style="{StaticResource BadgeButtonStyle}"
+                        Width="32"
+                        Height="32"
+                        IsHitTestVisible="{x:Bind CanQuickToggle}"
+                        ToolTipService.ToolTip="{x:Bind PowerTooltip, Mode=OneWay}">
+                        <controls:CircleIconBadge
+                            IconName="{x:Bind TileIconName, Mode=OneWay}"
+                            BadgeSize="32"
+                            IconSize="18"
+                            BadgeBackground="{x:Bind IconBadgeBackground, Mode=OneWay}"
+                            IconForeground="{x:Bind IconBadgeForeground, Mode=OneWay}" />
+                    </Button>
+                    <controls:CircleIconBadge
+                        Visibility="{x:Bind ViewModel.IsUnavailable, Mode=OneWay}"
+                        IconName="alert"
+                        BadgeSize="14"
+                        IconSize="10"
+                        BadgeBackground="{x:Bind Palette.UnavailableBadgeAccentBackground, Mode=OneWay}"
+                        IconForeground="#FFFFFFFF"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Margin="0,0,-2,-2"
+                        IsHitTestVisible="False" />
+                </Grid>
 
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                     <TextBlock
                         Text="{x:Bind ViewModel.Name, Mode=OneWay}"
-                        Foreground="{x:Bind Palette.PrimaryText, Mode=OneWay}"
+                        Foreground="{x:Bind TitleForeground, Mode=OneWay}"
                         FontSize="13"
                         FontWeight="SemiBold"
                         TextTrimming="CharacterEllipsis"
@@ -52,19 +76,19 @@
         <Button
             Visibility="{x:Bind ViewModel.IsEditMode, Mode=OneWay}"
             Click="OnRemoveClick"
+            Style="{StaticResource BadgeButtonStyle}"
             HorizontalAlignment="Right"
             VerticalAlignment="Top"
             Margin="0,-6,-6,0"
             Width="22"
             Height="22"
-            MinWidth="22"
-            MinHeight="22"
-            Padding="0"
-            CornerRadius="11"
-            Background="{StaticResource DangerRedBrush}"
-            BorderThickness="0"
             ToolTipService.ToolTip="从面板移除">
-            <controls:VectorIcon IconName="minus" Size="10" StrokeThickness="2.6" Foreground="#FFFFFFFF" />
+            <controls:CircleIconBadge
+                IconName="minus"
+                BadgeSize="20"
+                IconSize="12"
+                BadgeBackground="{StaticResource DangerRedBrush}"
+                IconForeground="#FFFFFFFF" />
         </Button>
     </Grid>
 </UserControl>

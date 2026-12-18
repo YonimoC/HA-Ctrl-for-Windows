@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using HaCtrl.Core.Models;
 using HaCtrl.UI.Themes;
@@ -21,6 +22,7 @@ public sealed partial class SettingsView : UserControl
     private static readonly SolidColorBrush DisconnectedBrush = new(Color.FromArgb(0xFF, 0x8E, 0x8E, 0x93));
 
     private bool _syncingToggle;
+    private bool _paletteSubscribed;
 
     public ThemePalette Palette => ThemePalette.Current;
 
@@ -29,8 +31,30 @@ public sealed partial class SettingsView : UserControl
     public SettingsView()
     {
         InitializeComponent();
-        Palette.PropertyChanged += (_, _) => Bindings.Update();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!_paletteSubscribed)
+        {
+            Palette.PropertyChanged += OnPalettePropertyChanged;
+            _paletteSubscribed = true;
+        }
+        Bindings.Update();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_paletteSubscribed)
+        {
+            Palette.PropertyChanged -= OnPalettePropertyChanged;
+            _paletteSubscribed = false;
+        }
+    }
+
+    private void OnPalettePropertyChanged(object? sender, PropertyChangedEventArgs e) => Bindings.Update();
 
     public SettingsViewModel? ViewModel
     {
@@ -45,6 +69,8 @@ public sealed partial class SettingsView : UserControl
         ConnectionStatus.Error => ErrorBrush,
         _ => DisconnectedBrush
     };
+
+    public Brush StatusDetailForeground => ViewModel?.IsConnectionError == true ? ErrorBrush : Palette.MutedText;
 
     public Brush MacOsTabBackground => ViewModel?.IsMacOsStyle == true ? Palette.PillActiveBackground : TransparentBrush;
     public Brush MacOsTabForeground => ViewModel?.IsMacOsStyle == true ? Palette.PillActiveForeground : Palette.SecondaryText;
@@ -76,7 +102,19 @@ public sealed partial class SettingsView : UserControl
         _syncingToggle = true;
         if (e.PropertyName == nameof(SettingsViewModel.TokenInput) && string.IsNullOrEmpty(ViewModel?.TokenInput))
             TokenBox.Password = string.Empty;
-        Bindings.Update();
+
+        // Avoid calling Bindings.Update() during typing/IME edits; only refresh bindings when
+        // code-behind computed properties in SettingsView depend on these ViewModel properties.
+        if (e.PropertyName is
+            nameof(SettingsViewModel.ConnectionStatus) or
+            nameof(SettingsViewModel.IsConnectionError) or
+            nameof(SettingsViewModel.IsMacOsStyle) or
+            nameof(SettingsViewModel.IsWindowsStyle) or
+            nameof(SettingsViewModel.IsBusy) or
+            null or "")
+        {
+            Bindings.Update();
+        }
         _syncingToggle = false;
     }
 
@@ -85,6 +123,8 @@ public sealed partial class SettingsView : UserControl
         if (ViewModel is not null)
             ViewModel.TokenInput = TokenBox.Password;
     }
+
+    private void OnFillCurrentWifiClick(object sender, RoutedEventArgs e) => ViewModel?.FillCurrentWifi();
 
     private void OnSaveClick(object sender, RoutedEventArgs e) => ViewModel?.SaveAndConnect();
 

@@ -37,8 +37,8 @@
 
                 <TextBlock
                     Grid.Column="2"
-                    Text="{x:Bind ViewModel.ConnectionError, Mode=OneWay}"
-                    Foreground="{StaticResource DangerRedBrush}"
+                    Text="{x:Bind ViewModel.ConnectionDetailText, Mode=OneWay}"
+                    Foreground="{x:Bind StatusDetailForeground, Mode=OneWay}"
                     FontSize="11.5"
                     TextTrimming="CharacterEllipsis"
                     HorizontalAlignment="Right"
@@ -66,7 +66,7 @@
                         FontSize="13"
                         FontWeight="SemiBold" />
                     <TextBlock
-                        Text="自动跟随系统深浅色"
+                        Text="液态玻璃 · 自动跟随系统深浅色"
                         Foreground="{x:Bind Palette.MutedText, Mode=OneWay}"
                         FontSize="11" />
                 </StackPanel>
@@ -115,22 +115,93 @@
             BorderThickness="1"
             Padding="12,12">
             <StackPanel Spacing="10">
-                <TextBlock
-                    Text="连接设置"
-                    Foreground="{x:Bind Palette.PrimaryText, Mode=OneWay}"
-                    FontSize="13"
-                    FontWeight="SemiBold" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Text="连接设置"
+                        Foreground="{x:Bind Palette.PrimaryText, Mode=OneWay}"
+                        FontSize="13"
+                        FontWeight="SemiBold"
+                        VerticalAlignment="Center" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Text="内/外网可任填其一"
+                        Foreground="{x:Bind Palette.MutedText, Mode=OneWay}"
+                        FontSize="11"
+                        VerticalAlignment="Center" />
+                </Grid>
 
                 <StackPanel Spacing="4">
-                    <TextBlock Text="服务器地址" FontSize="11.5" Foreground="{x:Bind Palette.SecondaryText, Mode=OneWay}" />
+                    <TextBlock Text="内网地址" FontSize="11.5" Foreground="{x:Bind Palette.SecondaryText, Mode=OneWay}" />
                     <TextBox
-                        x:Name="UrlTextBox"
-                        Text="{x:Bind ViewModel.ServerUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                        PlaceholderText="http://homeassistant.local:8123"
+                        x:Name="InternalUrlTextBox"
+                        Text="{x:Bind ViewModel.InternalUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        PlaceholderText="http://192.168.1.x:8123 或 http://homeassistant.local:8123"
                         IsSpellCheckEnabled="False"
                         CornerRadius="9"
                         Background="{x:Bind Palette.InputBackground, Mode=OneWay}"
                         BorderBrush="{x:Bind Palette.ModuleBorderBrush, Mode=OneWay}" />
+                </StackPanel>
+
+                <StackPanel Spacing="4">
+                    <TextBlock Text="外网地址" FontSize="11.5" Foreground="{x:Bind Palette.SecondaryText, Mode=OneWay}" />
+                    <TextBox
+                        x:Name="ExternalUrlTextBox"
+                        Text="{x:Bind ViewModel.ExternalUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        PlaceholderText="https://ha.example.com"
+                        IsSpellCheckEnabled="False"
+                        CornerRadius="9"
+                        Background="{x:Bind Palette.InputBackground, Mode=OneWay}"
+                        BorderBrush="{x:Bind Palette.ModuleBorderBrush, Mode=OneWay}" />
+                </StackPanel>
+
+                <StackPanel Spacing="4">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock
+                            Text="内网 Wi-Fi 名称（可选）"
+                            FontSize="11.5"
+                            Foreground="{x:Bind Palette.SecondaryText, Mode=OneWay}"
+                            VerticalAlignment="Center" />
+                        <Button
+                            Grid.Column="1"
+                            Click="OnFillCurrentWifiClick"
+                            IsEnabled="{x:Bind ViewModel.CanFillCurrentWifi, Mode=OneWay}"
+                            Padding="8,3"
+                            MinWidth="0"
+                            MinHeight="22"
+                            CornerRadius="11"
+                            BorderThickness="1"
+                            BorderBrush="{x:Bind Palette.PillBorderBrush, Mode=OneWay}"
+                            Background="{x:Bind Palette.PillBackground, Mode=OneWay}"
+                            Foreground="{x:Bind Palette.PrimaryText, Mode=OneWay}"
+                            FontSize="11"
+                            Content="填入当前" />
+                    </Grid>
+                    <TextBox
+                        x:Name="WifiSsidTextBox"
+                        Text="{x:Bind ViewModel.InternalWifiSsid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        PlaceholderText="如 Home_5G，多个用逗号分隔"
+                        IsSpellCheckEnabled="False"
+                        CornerRadius="9"
+                        Background="{x:Bind Palette.InputBackground, Mode=OneWay}"
+                        BorderBrush="{x:Bind Palette.ModuleBorderBrush, Mode=OneWay}" />
+                    <TextBlock
+                        Text="{x:Bind ViewModel.CurrentWifiHint, Mode=OneWay}"
+                        Foreground="{x:Bind Palette.MutedText, Mode=OneWay}"
+                        FontSize="11"
+                        TextWrapping="Wrap" />
+                    <TextBlock
+                        Text="{x:Bind ViewModel.RoutingRuleHint, Mode=OneWay}"
+                        Foreground="{x:Bind Palette.MutedText, Mode=OneWay}"
+                        FontSize="11"
+                        TextWrapping="Wrap" />
                 </StackPanel>
 
                 <StackPanel Spacing="4">

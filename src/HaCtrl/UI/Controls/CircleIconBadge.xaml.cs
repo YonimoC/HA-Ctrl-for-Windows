@@ -45,6 +45,13 @@ public sealed partial class CircleIconBadge : UserControl
 
     private XamlRoot? _subscribedXamlRoot;
     private bool _paletteSubscribed;
+    private bool _hasRendered;
+    private string? _lastIconName;
+    private int _lastBadgePx;
+    private int _lastIconPx;
+    private uint _lastBgArgb;
+    private uint _lastFgArgb;
+    private bool _lastIsLight;
 
     public CircleIconBadge()
     {
@@ -144,7 +151,7 @@ public sealed partial class CircleIconBadge : UserControl
         double iconDip = IconSize > 0 ? IconSize : 18.0;
         double scale = XamlRoot?.RasterizationScale is > 0 and var s ? s : 1.0;
 
-        int badgePx = Math.Max(16, (int)Math.Round(badgeDip * scale));
+        int badgePx = Math.Max(12, (int)Math.Round(badgeDip * scale));
         int iconPx = Math.Max(8, (int)Math.Round(iconDip * scale));
         bool isLightSurface = !ThemePalette.Current.IsDark;
 
@@ -157,6 +164,27 @@ public sealed partial class CircleIconBadge : UserControl
 
         Color bg = ResolveColor(BadgeBackground, fallbackBg);
         Color fg = ResolveColor(IconForeground, fallbackFg);
+        uint bgArgb = ((uint)bg.A << 24) | ((uint)bg.R << 16) | ((uint)bg.G << 8) | bg.B;
+        uint fgArgb = ((uint)fg.A << 24) | ((uint)fg.R << 16) | ((uint)fg.G << 8) | fg.B;
+
+        if (_hasRendered &&
+            _lastBadgePx == badgePx &&
+            _lastIconPx == iconPx &&
+            _lastBgArgb == bgArgb &&
+            _lastFgArgb == fgArgb &&
+            _lastIsLight == isLightSurface &&
+            string.Equals(_lastIconName, IconName, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _hasRendered = true;
+        _lastIconName = IconName;
+        _lastBadgePx = badgePx;
+        _lastIconPx = iconPx;
+        _lastBgArgb = bgArgb;
+        _lastFgArgb = fgArgb;
+        _lastIsLight = isLightSurface;
 
         BadgeImage.Width = badgePx / scale;
         BadgeImage.Height = badgePx / scale;

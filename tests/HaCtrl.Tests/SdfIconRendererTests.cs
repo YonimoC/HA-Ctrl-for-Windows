@@ -30,7 +30,8 @@ public sealed class SdfIconRendererTests
         "sun",
         "temp",
         "stop",
-        "drag"
+        "drag",
+        "alert"
     ];
 
     [Theory]
@@ -116,6 +117,32 @@ public sealed class SdfIconRendererTests
             byte a = bgra[i + 3];
             Assert.True(b <= a && g <= a && r <= a, $"Non-premultiplied pixel at byte {i}: BGRA=({b},{g},{r},{a}).");
             if (a > 120) hasInterior = true;
+        }
+        Assert.True(hasInterior);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RenderBadgePixels_MiniAlertBadge_ShouldProduceValidPremultipliedBgra(bool isLightSurface)
+    {
+        const int size = 14;
+        var amber = Color.FromArgb(0xFF, 0xFF, 0x9F, 0x0A);
+        var white = Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
+
+        byte[] bgra = SdfIconRenderer.RenderBadgePixels("alert", size, 10, amber, white, isLightSurface);
+        Assert.Equal(size * size * 4, bgra.Length);
+        Assert.Equal(0, bgra[3]);
+
+        bool hasInterior = false;
+        for (int i = 0; i < bgra.Length; i += 4)
+        {
+            byte b = bgra[i];
+            byte g = bgra[i + 1];
+            byte r = bgra[i + 2];
+            byte a = bgra[i + 3];
+            Assert.True(b <= a && g <= a && r <= a, $"Non-premultiplied pixel at byte {i}: BGRA=({b},{g},{r},{a}).");
+            if (a > 200) hasInterior = true;
         }
         Assert.True(hasInterior);
     }

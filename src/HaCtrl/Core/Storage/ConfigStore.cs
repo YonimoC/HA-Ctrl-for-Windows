@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using HaCtrl.Core.HomeAssistant;
 using HaCtrl.Core.Models;
 
 namespace HaCtrl.Core.Storage;
@@ -17,7 +19,11 @@ public sealed class ConfigStore
 
     private sealed class StoredServerDto
     {
-        public string Url { get; set; } = string.Empty;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Url { get; set; }
+        public string InternalUrl { get; set; } = string.Empty;
+        public string ExternalUrl { get; set; } = string.Empty;
+        public string InternalWifiSsid { get; set; } = string.Empty;
         public string? TokenEnc { get; set; }
     }
 
@@ -47,7 +53,32 @@ public sealed class ConfigStore
 
     public string DirectoryPath => _directory;
 
-    public string GetServerUrl() => LoadServerDto().Url;
+    public ServerConnectionConfig GetServerConfig()
+    {
+        var dto = LoadServerDto();
+        string internalUrl = (dto.InternalUrl ?? string.Empty).Trim();
+        string externalUrl = (dto.ExternalUrl ?? string.Empty).Trim();
+        string wifiSsid = (dto.InternalWifiSsid ?? string.Empty).Trim();
+
+        if (string.IsNullOrEmpty(internalUrl) &&
+            string.IsNullOrEmpty(externalUrl) &&
+            !string.IsNullOrWhiteSpace(dto.Url))
+        {
+            string legacy = dto.Url.Trim();
+            if (HaUrlHelper.IsLikelyInternalUrl(legacy))
+                internalUrl = legacy;
+            else
+                externalUrl = legacy;
+        }
+
+        return new ServerConnectionConfig(internalUrl, externalUrl, wifiSsid);
+    }
+
+    public string GetServerUrl()
+    {
+        var cfg = GetServerConfig();
+        return !string.IsNullOrEmpty(cfg.InternalUrl) ? cfg.InternalUrl : cfg.ExternalUrl;
+    }
 
     public bool HasToken() => !string.IsNullOrEmpty(GetToken());
 
@@ -68,7 +99,7 @@ public sealed class ConfigStore
         }
     }
 
-    public void SaveServerConfig(string url, string? token)
+    public void SaveServerConfig(ServerConnectionConfig config, string? token)
     {
         var current = LoadServerDto();
         string? nextEnc = current.TokenEnc;
@@ -82,7 +113,10 @@ public sealed class ConfigStore
 
         var next = new StoredServerDto
         {
-            Url = (url ?? string.Empty).Trim(),
+            Url = null,
+            InternalUrl = (config.InternalUrl ?? string.Empty).Trim(),
+            ExternalUrl = (config.ExternalUrl ?? string.Empty).Trim(),
+            InternalWifiSsid = (config.InternalWifiSsid ?? string.Empty).Trim(),
             TokenEnc = nextEnc
         };
 

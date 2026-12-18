@@ -234,6 +234,8 @@ public static class EntityGroupingService
 
     public static string FormatSensorValue(EntityState state)
     {
+        if (state.State == "unavailable") return "不可用";
+        if (state.State == "unknown") return "未知";
         if (state.EntityId.StartsWith("binary_sensor.", StringComparison.Ordinal))
             return state.State == "on" ? "检测到" : "未检测";
 
